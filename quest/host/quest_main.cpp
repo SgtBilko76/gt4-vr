@@ -187,6 +187,11 @@ std::string config_string(const char *key, const std::string &fallback) {
     return it == g_config.end() ? fallback : it->second;
 }
 
+bool wheel_dfp_mode() {
+    static const bool dfp = config_string("wheel_dfp", "1") != "0";
+    return dfp;
+}
+
 bool readable(const std::string &path) { return access(path.c_str(), R_OK) == 0; }
 
 // ---------------------------------------------------------------- APK assets -> files dir
@@ -479,6 +484,8 @@ struct WheelState {
     bool connected = false;
     float steer = 0.0f, throttle = 0.0f, brake = 0.0f, clutch = 0.0f;  // steer -1..1, pedals 0..1
     std::uint32_t buttons = 0;                                         // HostPadButton bits
+    std::uint32_t wheel_buttons = 0;                                   // G920 HID button n = bit n-1
+    int hat = 8;                                                       // 0-7 clockwise from up, 8 centred
 };
 std::mutex g_wheel_mutex;
 WheelState g_wheel;
@@ -488,6 +495,34 @@ WheelState wheel_state() {
     return g_wheel;
 }
 
+// config.txt wheel_dfp (default 1): the wheel is a Logitech Driving Force Pro on the PS2's USB port
+// (runtime iop/usb.cpp), with the game's own wheel support and force feedback; 0 = it drives the
+// DualShock 2 instead (wheel_dfp_mode, next to the config).
+
+// G920 buttons -> DFP buttons (bits: Cross, Square, Circle, Triangle, R1, L1, R2, L2, Select, Start,
+// R3, L3): A Cross, B Triangle, X Circle, Y Square, right / left paddle R1 / L1 (GT4: shift up / down),
+// Menu Start, View Select, RSB R3, LSB L3.
+std::uint16_t dfp_buttons(std::uint32_t g920) {
+    static const int kMap[11] = {0, 3, 2, 1, 4, 5, 9, 8, 10, 11, -1};
+    std::uint16_t out = 0;
+    for (int i = 0; i < 11; ++i)
+        if ((g920 >> i) & 1u && kMap[i] >= 0) out |= static_cast<std::uint16_t>(1u << kMap[i]);
+    return out;
+}
+
+void apply_wheel_dfp(const WheelState &w) {
+    ps2::UsbWheel u;
+    u.connected = w.connected;
+    if (w.connected) {
+        u.steering = static_cast<std::uint16_t>(std::clamp((w.steer + 1.0f) * 8191.5f, 0.0f, 16383.0f));
+        u.throttle = static_cast<std::uint8_t>(255 - std::lround(std::clamp(w.throttle, 0.0f, 1.0f) * 255.0f));
+        u.brake = static_cast<std::uint8_t>(255 - std::lround(std::clamp(w.brake, 0.0f, 1.0f) * 255.0f));
+        u.buttons = dfp_buttons(w.wheel_buttons);
+        u.hat = static_cast<std::uint8_t>(w.hat >= 0 && w.hat < 8 ? w.hat : 8);
+    }
+    ps2::set_usb_wheel(u);
+}
+
 void apply_pad() {
     gt4::quest::Pad pad = gt4::quest::currentPad();
     std::uint8_t lx = stick_byte(pad.leftX, false), ly = stick_byte(pad.leftY, true);
@@ -495,7 +530,9 @@ void apply_pad() {
     // A connected wheel steers (no dead zone: the wheel's centre is exact), its pedals give
     // throttle / brake pressure next to the triggers and its buttons add to the Touch buttons.
     const WheelState wheel = wheel_state();
-    if (wheel.connected) {
+    const bool dfp = wheel_dfp_mode();
+    if (dfp) apply_wheel_dfp(wheel);
+    if (wheel.connected && !dfp) {
         lx = static_cast<std::uint8_t>(std::clamp(128.0f + wheel.steer * 127.5f, 0.0f, 255.0f));
         cross = std::max(cross, pressure_byte(wheel.throttle));
         square = std::max(square, pressure_byte(wheel.brake));
@@ -1094,14 +1131,24 @@ void android_main(android_app *app) {
 // ---------------------------------------------------------------- Wheel.java (USB steering wheel)
 
 extern "C" JNIEXPORT void JNICALL Java_online_portroyale_gt4vr_Wheel_nativeState(JNIEnv *, jclass, jboolean connected, jfloat steer,
-                                                                             jfloat throttle, jfloat brake, jfloat clutch, jint buttons) {
+                                                                             jfloat throttle, jfloat brake, jfloat clutch, jint buttons,
+                                                                             jint wheel_buttons, jint hat) {
     std::lock_guard<std::mutex> lock(g_wheel_mutex);
+    g_wheel.wheel_buttons = static_cast<std::uint32_t>(wheel_buttons);
+    g_wheel.hat = hat;
     g_wheel.connected = connected;
     g_wheel.steer = steer;
     g_wheel.throttle = throttle;
     g_wheel.brake = brake;
     g_wheel.clutch = clutch;
     g_wheel.buttons = static_cast<std::uint32_t>(buttons) & 0xFFFFu;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_online_portroyale_gt4vr_Wheel_nativeTakeFf(JNIEnv *env, jclass, jbyteArray out) {
+    std::uint8_t cmd[7];
+    if (!ps2::take_usb_wheel_ff(cmd)) return JNI_FALSE;
+    env->SetByteArrayRegion(out, 0, 7, reinterpret_cast<const jbyte *>(cmd));
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL Java_online_portroyale_gt4vr_Wheel_nativeLog(JNIEnv *env, jclass, jstring msg) {

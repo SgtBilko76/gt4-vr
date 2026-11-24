@@ -66,6 +66,7 @@ enum JobKind : std::uint32_t {
     kJobSifDmaCallback,
     kJobSifReply,
     kJobDev9Tick,
+    kJobUsbFrame,
     kJobCount
 };
 struct Job {

@@ -5,6 +5,7 @@
 #include "kernel.hpp"
 #include "sio2.hpp"
 #include "spu2.hpp"
+#include "usb.hpp"
 
 #include "ps2/state.hpp"
 
@@ -136,6 +137,7 @@ void reset() {
     sio2::reset();
     dev9::reset();
     std::memset(g_ohci, 0, sizeof g_ohci);
+    usb::reset();
 }
 
 void raise_interrupt(unsigned line) {
@@ -196,30 +198,12 @@ void dma_done(unsigned ch) {
     g_istat |= 8u;
 }
 
-std::uint32_t ohci_read(std::uint32_t a) {
-    const std::uint32_t reg = (a - 0x1F801600u) >> 2;
-    switch (reg) {
-    case 0x00: return 0x110u;
-    case 0x02: return g_ohci[reg] & ~1u;
-    case 0x0E: return static_cast<std::uint32_t>(kernel::now() / 36864u) & 0xFFFFu;
-    case 0x12: return 0x00000202u;
-    default: return reg < 0x18 ? g_ohci[reg] : 0u;
-    }
-}
-
-void ohci_write(std::uint32_t a, std::uint32_t v) {
-    const std::uint32_t reg = (a - 0x1F801600u) >> 2;
-    if (reg >= 0x18) return;
-    if (reg == 0x03) g_ohci[reg] &= ~v;
-    else if (reg == 0x05) g_ohci[0x04] &= ~v;
-    else if (reg == 0x04) g_ohci[reg] |= v;
-    else g_ohci[reg] = v;
-}
+std::uint32_t *ohci_registers() { return g_ohci; }
 
 std::uint32_t read(std::uint32_t a, unsigned size) {
     if (a >= 0x1F900000u && a < 0x1F900800u) return spu2::read(a, size);
     if (dev9::owns(a)) return dev9::read(a, size);
-    if (a >= 0x1F801600u && a < 0x1F801660u) return ohci_read(a);
+    if (a >= 0x1F801600u && a < 0x1F801660u) return usb::read(a);
     if (a >= 0x1F808200u && a < 0x1F808280u) return sio2::read(a);
     if (a == kIStat) return g_istat;
     if (a == kIMask) return g_imask;
@@ -248,7 +232,7 @@ std::uint32_t read(std::uint32_t a, unsigned size) {
 void write(std::uint32_t a, std::uint32_t v, unsigned size) {
     if (a >= 0x1F900000u && a < 0x1F900800u) { spu2::write(a, v, size); return; }
     if (dev9::owns(a)) { dev9::write(a, v, size); return; }
-    if (a >= 0x1F801600u && a < 0x1F801660u) { ohci_write(a, v); return; }
+    if (a >= 0x1F801600u && a < 0x1F801660u) { usb::write(a, v); return; }
     if (a >= 0x1F808200u && a < 0x1F808280u) { sio2::write(a, v); return; }
     if (a == kIStat) { g_istat &= v; return; }
     if (a == kIMask) { g_imask = v; return; }
@@ -296,6 +280,7 @@ void state(ps2::state::Stream &s) {
     s.map(g_regs);
     s.pod(g_dma);
     s.pod(g_ohci);
+    if (s.loading()) usb::after_load();
     s.pod(g_scratchpad);
 }
 

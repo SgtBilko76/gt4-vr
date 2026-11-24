@@ -21,5 +21,7 @@ std::uint32_t read(std::uint32_t a, unsigned size);
 void write(std::uint32_t a, std::uint32_t v, unsigned size);
 
 std::uint16_t *spu2_ram();
+// OHCI register file (usb.cpp), kept here in the save state
+std::uint32_t *ohci_registers();
 
 }

@@ -144,6 +144,19 @@ void set_pad_axis(int axis, std::uint8_t value, int pad = 0);
 void set_pad_pressure(int button, std::uint8_t value, int pad = 0);
 void set_pad_connected(int pad, bool connected);
 std::uint16_t pad_rumble(int pad = 0);
+// Steering wheel on the PS2's USB port, seen by the game as a Logitech Driving Force Pro
+// (runtime/src/iop/usb.cpp). steering 0..16383 (8192 centre), throttle / brake 255 = released,
+// buttons: DFP buttons 1-14 as bits 0-13, hat 0-7 clockwise from up, 8 = centred.
+struct UsbWheel {
+    bool connected = false;
+    std::uint16_t steering = 8192;
+    std::uint8_t throttle = 255, brake = 255;
+    std::uint16_t buttons = 0;
+    std::uint8_t hat = 8;
+};
+void set_usb_wheel(const UsbWheel &wheel);
+// The game's force feedback commands (7-byte Logitech classic format), oldest first.
+bool take_usb_wheel_ff(std::uint8_t out[7]);
 // Host code run before the guest instruction at `pc` (the address must be translated with
 // `eerecomp --probes <file>`). One hook per address; an empty hook removes it.
 using ProbeHook = std::function<void(Cpu &)>;

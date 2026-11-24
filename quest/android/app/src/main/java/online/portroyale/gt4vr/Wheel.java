@@ -26,12 +26,22 @@ import java.util.Map;
  * by usage, not by fixed offsets) and sets it up over HID++ 2.0 feature 0x8123 like Linux
  * hid-logitech-hidpp: reset forces, steering range (aperture), gain, centring spring.
  *
- * The state goes to the native pad (nativeState: steering -1..1, pedals 0..1, DualShock 2 button
- * bits); config.txt: wheel_range (degrees, 180..900, default 270), wheel_spring (centring spring
- * strength in %, 0..100, default 30), wheel_debug=1 (log raw reports).
+ * Two modes (config.txt wheel_dfp):
+ *  1 (default): the game sees a Logitech Driving Force Pro on the PS2's USB port (runtime
+ *    iop/usb.cpp): full steering resolution, the game's wheel physics and its force feedback, which
+ *    FfSender turns into HID++ effects on the G920. The steering range follows the game (900 / 200).
+ *  0: the wheel drives the DualShock 2 (stick, Cross / Square pressure); wheel_range (degrees,
+ *    180..900, default 270) and a centring spring.
+ * nativeState: steering -1..1 over the wheel's current range, pedals 0..1, DualShock 2 button bits,
+ * the raw wheel buttons (bit n-1 = HID button n) and the hat (0-7 clockwise from up, 8 = centred).
+ * config.txt: wheel_spring (centring spring in %, 0..100, default 30; DFP mode: the game's default
+ * spring), wheel_ff (force feedback strength %, default 100), wheel_ff_invert=1 (flip the force
+ * direction), wheel_debug=1 (log raw reports and force commands).
  */
 final class Wheel implements Runnable {
-    static native void nativeState(boolean connected, float steer, float throttle, float brake, float clutch, int buttons);
+    static native void nativeState(boolean connected, float steer, float throttle, float brake, float clutch, int buttons,
+                                   int wheelButtons, int hat);
+    static native boolean nativeTakeFf(byte[] cmd);
     static native void nativeLog(String msg);
     static native int nativeConfig(String key, int fallback);
 
@@ -105,7 +115,7 @@ final class Wheel implements Runnable {
             UsbDevice d = find();
             if (d == null) {
                 if (reported) {
-                    nativeState(false, 0, 0, 0, 0, 0);
+                    nativeState(false, 0, 0, 0, 0, 0, 0, 8);
                     log("disconnected");
                     reported = false;
                 }
@@ -136,7 +146,7 @@ final class Wheel implements Runnable {
                 sleep(1000);
             }
             if (reported) {
-                nativeState(false, 0, 0, 0, 0, 0);
+                nativeState(false, 0, 0, 0, 0, 0, 0, 8);
                 reported = false;
             }
         }
@@ -271,8 +281,7 @@ final class Wheel implements Runnable {
     private final byte[] in = new byte[64];
     private int inLen;
 
-    /** Send a HID++ 2.0 request (long 0x11 / very long 0x12) and wait for its answer (params from index 4). */
-    private byte[] hidpp(int feature, int function, byte[] params, long timeoutMs) {
+    private byte[] hidppMessage(int feature, int function, byte[] params) {
         int id = params.length > 16 ? 0x12 : 0x11;
         Integer bits = desc.outputBits.get(id);
         if (bits == null) id = 0x12;
@@ -284,6 +293,19 @@ final class Wheel implements Runnable {
         msg[2] = (byte) feature;
         msg[3] = (byte) ((function << 4) | 0x0e);  // software id 0xE
         System.arraycopy(params, 0, msg, 4, Math.min(params.length, len - 4));
+        return msg;
+    }
+
+    /** Send a HID++ 2.0 request without waiting (the answer is dropped by the report loop). */
+    private boolean hidppSend(int feature, int function, byte[] params) {
+        byte[] msg = hidppMessage(feature, function, params);
+        return conn.bulkTransfer(epOut, msg, msg.length, 100) == msg.length;
+    }
+
+    /** Send a HID++ 2.0 request (long 0x11 / very long 0x12) and wait for its answer (params from index 4). */
+    private byte[] hidpp(int feature, int function, byte[] params, long timeoutMs) {
+        byte[] msg = hidppMessage(feature, function, params);
+        int len = msg.length;
         if (conn.bulkTransfer(epOut, msg, len, 500) != len) return null;
         long end = SystemClock.uptimeMillis() + timeoutMs;
         while (SystemClock.uptimeMillis() < end) {
@@ -299,27 +321,33 @@ final class Wheel implements Runnable {
         return null;
     }
 
-    private int setupForceFeedback(int range, int springPct) {
+    private int ffFeature = -1, springSlot = -1;
+    private boolean springAutostart = true;
+
+    private int setupForceFeedback(int range, int springPct, int gainPct) {
         byte[] r = hidpp(0x00, 0, new byte[]{(byte) 0x81, 0x23}, 500);  // root.getFeature(0x8123)
         if (r == null || r[0] == 0) {
             log("HID++: no force feedback feature (0x8123)");
             return -1;
         }
         int ff = r[0] & 0xff;
+        ffFeature = ff;
         byte[] info = hidpp(ff, 0, new byte[0], 500);
         hidpp(ff, 1, new byte[0], 500);  // reset all forces
         byte[] ap = hidpp(ff, 6, new byte[]{(byte) (range >> 8), (byte) range}, 500);  // set aperture (range)
-        hidpp(ff, 8, new byte[]{(byte) 0xff, (byte) 0xff, 0, 0}, 500);  // global gain 100 %, no boost
+        int gain = Math.max(0, Math.min(100, gainPct)) * 0xffff / 100;
+        hidpp(ff, 8, new byte[]{(byte) (gain >> 8), (byte) gain, 0, 0}, 500);  // global gain, no boost
         // Centring spring (Linux hidpp_ff_set_autocenter): slot, spring | autostart, no delay / duration,
         // saturation + coefficient left and right, no deadband, centre 0.
         int m = springPct * 0xffff / 100;
         byte[] p = new byte[18];
-        p[1] = (byte) (0x06 | 0x80);
+        p[1] = (byte) (0x06 | (springAutostart ? 0x80 : 0));
         p[6] = p[16] = (byte) (m >> 9);
         p[7] = p[17] = (byte) ((m >> 1) & 255);
         p[8] = p[14] = (byte) (m >> 11);
         p[9] = p[15] = (byte) ((m >> 3) & 255);
         byte[] sp = springPct > 0 ? hidpp(ff, 2, p, 500) : null;
+        springSlot = sp != null ? sp[0] & 0xff : -1;
         log(String.format("HID++ force feedback: feature index %d, %d slots, range %d deg %s, spring %d %% %s", ff,
                 info != null ? info[0] & 0xff : -1, range, ap != null ? "set" : "NOT set", springPct,
                 springPct == 0 ? "(off)" : sp != null ? "slot " + (sp[0] & 0xff) : "FAILED"));
@@ -370,13 +398,22 @@ final class Wheel implements Runnable {
                 sleep(2000);
                 return;
             }
-            int range = Math.max(180, Math.min(900, nativeConfig("wheel_range", 270)));
+            boolean dfp = nativeConfig("wheel_dfp", 1) != 0;
+            int range = dfp ? 900 : Math.max(180, Math.min(900, nativeConfig("wheel_range", 270)));
             int spring = Math.max(0, Math.min(100, nativeConfig("wheel_spring", 30)));
             boolean debug = nativeConfig("wheel_debug", 0) != 0;
-            int hwRange = epOut != null ? setupForceFeedback(range, spring) : -1;
+            springAutostart = !dfp;  // DFP: the game switches its default spring on and off
+            int hwRange = epOut != null ? setupForceFeedback(range, spring, nativeConfig("wheel_ff", 100)) : -1;
             // Without the aperture command the axis spans the wheel's 900 degrees: scale in software.
             float steerScale = hwRange > 0 ? 1.0f : 900.0f / range;
-            log("ready: range " + range + " deg (" + (hwRange > 0 ? "wheel" : "software") + "), debug " + debug);
+            log("ready: " + (dfp ? "Driving Force Pro mode" : "pad mode") + ", range " + range + " deg (" +
+                    (hwRange > 0 ? "wheel" : "software") + "), debug " + debug);
+            FfSender ff = null;
+            if (dfp && ffFeature >= 0) {
+                ff = new FfSender(debug, nativeConfig("wheel_ff_invert", 0) != 0);
+                ff.allocate();
+                ff.start();
+            }
 
             int[] idle = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
             Field[] pedals = {pedA, pedB, pedC};
@@ -411,14 +448,20 @@ final class Wheel implements Runnable {
                     p[k] = Math.max(0.0f, Math.min(1.0f, (high ? f.max - v : v - f.min) / span));
                     if (p[k] < 0.02f) p[k] = 0.0f;
                 }
-                int bits = 0;
+                int bits = 0, rawButtons = 0, hatPos = 8;
                 for (Field f : buttons)
-                    if (f.reportId == id && value(f, in, base) != 0 && f.usage < BUTTON_MAP.length) bits |= BUTTON_MAP[f.usage];
+                    if (f.reportId == id && value(f, in, base) != 0) {
+                        rawButtons |= 1 << (f.usage - 1);
+                        if (f.usage < BUTTON_MAP.length) bits |= BUTTON_MAP[f.usage];
+                    }
                 if (hat != null && hat.reportId == id) {
                     int h = value(hat, in, base) - hat.min;
-                    if (h >= 0 && h < 8 && h <= hat.max - hat.min) bits |= HAT_MAP[h];
+                    if (h >= 0 && h < 8 && h <= hat.max - hat.min) {
+                        bits |= HAT_MAP[h];
+                        hatPos = h;
+                    }
                 }
-                nativeState(true, s, p[0], p[1], p[2], bits);
+                nativeState(true, s, p[0], p[1], p[2], bits, rawButtons, hatPos);
                 reported = true;
                 long now = SystemClock.uptimeMillis();
                 if (bits != lastButtons) {
@@ -436,9 +479,245 @@ final class Wheel implements Runnable {
                 }
             }
             log("HID mode: device gone");
+            if (ff != null) ff.stop();
         } finally {
+            if (ffSender != null) ffSender.stop();
+            ffSender = null;
             conn.close();
             conn = null;
+        }
+    }
+
+    // ------------------------------------------------------------------ DFP force feedback -> HID++
+
+    private volatile FfSender ffSender;
+
+    /**
+     * The game's Logitech classic force commands (7 bytes: command | slot mask << 4, effect type, 5
+     * parameters; 0xF8 = extended) as HID++ effects. Each of the DFP's 4 slots gets a constant, spring,
+     * damper and friction effect on the G920, allocated up front, so the sender never waits for an
+     * answer: updates are downloads into the same slot, play / stop set the effect state. The
+     * conversions follow PCSX2's usb-pad-ff.cpp / lg_ff.cpp and Linux hid-lg4ff.
+     */
+    final class FfSender implements Runnable {
+        static final int CONSTANT = 0, SPRING = 1, DAMPER = 2, FRICTION = 3;
+        final int[] hidppType = {0x00, 0x06, 0x07, 0x08};
+        final int[][] slot = new int[4][4];
+        final int[] loaded = {-1, -1, -1, -1};
+        final boolean debug, invert;
+        volatile boolean on = true;
+        Thread thread;
+        final java.util.Set<Integer> warned = new java.util.HashSet<>();
+
+        FfSender(boolean debug, boolean invert) {
+            this.debug = debug;
+            this.invert = invert;
+        }
+
+        void allocate() {
+            int ok = 0;
+            for (int i = 0; i < 4; i++)
+                for (int k = 0; k < 4; k++) {
+                    byte[] p = k == CONSTANT ? constant(0) : condition(hidppType[k], 0, 0, 0, 0, 0, 0);
+                    byte[] r = hidpp(ffFeature, 2, p, 300);
+                    slot[i][k] = r != null ? r[0] & 0xff : 0;
+                    if (slot[i][k] != 0) ok++;
+                }
+            log("force feedback: " + ok + "/16 effects allocated, default spring slot " + springSlot +
+                    (invert ? ", inverted" : ""));
+        }
+
+        void start() {
+            ffSender = this;
+            thread = new Thread(this, "gt4-wheel-ff");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        void stop() {
+            on = false;
+            if (thread != null) thread.interrupt();
+        }
+
+        @Override
+        public void run() {
+            byte[] c = new byte[7];
+            while (on && running) {
+                boolean any = false;
+                while (nativeTakeFf(c)) {
+                    any = true;
+                    try {
+                        handle(c);
+                    } catch (Throwable t) {
+                        log("force feedback error: " + t);
+                    }
+                }
+                if (!any) sleep(2);
+            }
+        }
+
+        private byte[] constant(int force) {
+            byte[] p = new byte[14];
+            p[1] = 0x00;
+            p[6] = (byte) (force >> 8);
+            p[7] = (byte) force;
+            return p;
+        }
+
+        private byte[] condition(int type, int leftCoef, int rightCoef, int leftSat, int rightSat, int deadband, int center) {
+            byte[] p = new byte[18];
+            p[1] = (byte) type;
+            p[6] = (byte) (leftSat >> 9);
+            p[7] = (byte) ((leftSat >> 1) & 255);
+            p[8] = (byte) (leftCoef >> 8);
+            p[9] = (byte) leftCoef;
+            p[10] = (byte) (deadband >> 9);
+            p[11] = (byte) ((deadband >> 1) & 255);
+            p[12] = (byte) (center >> 8);
+            p[13] = (byte) center;
+            p[14] = (byte) (rightCoef >> 8);
+            p[15] = (byte) rightCoef;
+            p[16] = (byte) (rightSat >> 9);
+            p[17] = (byte) ((rightSat >> 1) & 255);
+            return p;
+        }
+
+        // lg_ff.h ff_lg_u8_to_s16: 127 / 128 = centre
+        private int u8ToS16(int c) {
+            if (c < 128) c++;
+            return (c - 128) * 32767 / 127;
+        }
+
+        private int coef(boolean hiRes, int k, int s) {
+            final int[][] coefs = {{1, 16}, {1, 8}, {3, 16}, {1, 4}, {3, 8}, {2, 4}, {3, 4}, {4, 4}};
+            int num, den;
+            if (hiRes) {
+                num = k & 0xf;
+                den = 15;
+            } else {
+                num = coefs[k & 7][0];
+                den = coefs[k & 7][1];
+            }
+            int v = 32767 * num / den;
+            return (s & 1) != 0 ? -v : v;
+        }
+
+        /** HID++ effect parameters for DFP slot i, or null (unsupported / not this slot); kind in out[0]. */
+        private byte[] convert(byte[] c, int i, int[] kind) {
+            int type = c[1] & 0xff;
+            int[] p = new int[5];
+            for (int k = 0; k < 5; k++) p[k] = c[2 + k] & 0xff;
+            switch (type) {
+                case 0x00: {  // constant: one level per slot
+                    if (i > 3) return null;
+                    kind[0] = CONSTANT;
+                    int f = -u8ToS16(p[i]);  // Logitech 0 = full force one way; HID++ sign as Linux
+                    return constant(invert ? -f : f);
+                }
+                case 0x08: {  // variable: its initial level as a constant force
+                    if (i != 0 && i != 2) return null;
+                    kind[0] = CONSTANT;
+                    int f = -u8ToS16(i == 0 ? p[0] : p[1]);
+                    return constant(invert ? -f : f);
+                }
+                case 0x01:    // spring
+                case 0x0B: {  // high resolution spring
+                    boolean hi = type == 0x0B;
+                    int k1 = p[2] & 0xf, k2 = p[2] >> 4, s1 = p[3] & 0xf, s2 = p[3] >> 4;
+                    int center, deadband;
+                    if (hi) {
+                        int d1 = ((p[0] << 3) | ((s1 >> 1) & 7)) * 0xffff / 0x7ff;
+                        int d2 = ((p[1] << 3) | ((s2 >> 1) & 7)) * 0xffff / 0x7ff;
+                        int mid = (d1 + d2) / 2 - 32768;
+                        center = mid < 0 ? mid + 1 : mid;
+                        deadband = Math.max(0, d2 - d1);
+                    } else {
+                        center = u8ToS16((p[0] + p[1]) / 2);
+                        deadband = Math.max(0, p[1] - p[0]) * 0xffff / 255;
+                    }
+                    int sat = p[4] * 0xffff / 255;
+                    kind[0] = SPRING;
+                    return condition(0x06, coef(hi, k1, s1), coef(hi, k2, s2), sat, sat, deadband, center);
+                }
+                case 0x02:    // damper
+                case 0x0C: {  // high resolution damper
+                    boolean hi = type == 0x0C;
+                    int sat = hi ? p[4] * 0xffff / 255 : 0xffff;
+                    kind[0] = DAMPER;
+                    return condition(0x07, coef(hi, p[0], p[1]), coef(hi, p[2], p[3]), sat, sat, 0, 0);
+                }
+                case 0x03: {  // auto centre spring
+                    int sat = p[2] * 0xffff / 255;
+                    kind[0] = SPRING;
+                    return condition(0x06, coef(false, p[0], 0), coef(false, p[1], 0), sat, sat, 0, 0);
+                }
+                case 0x0E: {  // friction
+                    int sat = p[2] * 0xffff / 255;
+                    int l = p[0] * 32767 / 255 * ((p[3] & 1) != 0 ? -1 : 1);
+                    int r = p[1] * 32767 / 255 * (((p[3] >> 4) & 1) != 0 ? -1 : 1);
+                    kind[0] = FRICTION;
+                    return condition(0x08, l, r, sat, sat, 0, 0);
+                }
+                default:
+                    if (warned.add(type)) log(String.format("force feedback: effect type 0x%02x not supported", type));
+                    return null;
+            }
+        }
+
+        private void state(int hidppSlot, boolean play) {
+            if (hidppSlot > 0) hidppSend(ffFeature, 3, new byte[]{(byte) hidppSlot, (byte) (play ? 2 : 1)});
+        }
+
+        private void handle(byte[] c) {
+            if (debug) log("ff " + hex(c, 7));
+            int b0 = c[0] & 0xff;
+            if (b0 == 0xf8) {  // extended commands
+                int ext = c[1] & 0xff, range = 0;
+                if (ext == 0x02) range = 200;
+                else if (ext == 0x03) range = 900;
+                else if (ext == 0x81) range = (c[2] & 0xff) | (c[3] & 0xff) << 8;
+                if (range >= 40 && range <= 900) {
+                    boolean ok = hidppSend(ffFeature, 6, new byte[]{(byte) (range >> 8), (byte) range});
+                    log("game sets the steering range to " + range + " deg" + (ok ? "" : " (FAILED)"));
+                } else if (warned.add(0x100 | ext)) {
+                    log(String.format("force feedback: extended command 0x%02x ignored", ext));
+                }
+                return;
+            }
+            int cmd = b0 & 0x0f, slots = b0 >> 4;
+            switch (cmd) {
+                case 0x00:    // download
+                case 0x01: {  // download and play
+                    int[] kind = {0};
+                    for (int i = 0; i < 4; i++) {
+                        if ((slots & (1 << i)) == 0) continue;
+                        byte[] p = convert(c, i, kind);
+                        if (p == null) continue;
+                        if (loaded[i] >= 0 && loaded[i] != kind[0]) state(slot[i][loaded[i]], false);
+                        int s = slot[i][kind[0]];
+                        if (s == 0) continue;
+                        p[0] = (byte) s;
+                        hidppSend(ffFeature, 2, p);
+                        state(s, cmd == 0x01);
+                        loaded[i] = kind[0];
+                    }
+                    break;
+                }
+                case 0x02:  // play
+                case 0x03:  // stop
+                    for (int i = 0; i < 4; i++)
+                        if ((slots & (1 << i)) != 0 && loaded[i] >= 0) state(slot[i][loaded[i]], cmd == 0x02);
+                    break;
+                case 0x04:  // default spring on
+                    state(springSlot, true);
+                    break;
+                case 0x05:  // default spring off
+                    state(springSlot, false);
+                    break;
+                default:
+                    if (warned.add(0x200 | cmd)) log(String.format("force feedback: command 0x%02x ignored", b0));
+                    break;
+            }
         }
     }
 
