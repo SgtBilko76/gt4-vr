@@ -8,6 +8,8 @@
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
     <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true" />
     <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <!-- USB steering wheel (Logitech G920 through an OTG adapter, GameActivity / Wheel.java) -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Network play (GT4 Online): the emulated PS2 network adapter talks to the ad hoc relay. -->
     <uses-permission android:name="android.permission.INTERNET" />

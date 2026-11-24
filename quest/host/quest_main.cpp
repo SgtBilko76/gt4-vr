@@ -22,6 +22,7 @@
 #include <android/asset_manager.h>
 #include <android/log.h>
 #include <android_native_app_glue.h>
+#include <jni.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -39,6 +40,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
@@ -472,10 +474,35 @@ std::uint8_t stick_byte(float v, bool invert) {
 
 std::uint8_t pressure_byte(float v) { return v > 0.0f ? static_cast<std::uint8_t>(std::clamp(v, 0.0f, 1.0f) * 254.0f + 1.0f) : 0; }
 
+// USB steering wheel (Java Wheel.java over Android's USB host API; Wheel.nativeState below).
+struct WheelState {
+    bool connected = false;
+    float steer = 0.0f, throttle = 0.0f, brake = 0.0f, clutch = 0.0f;  // steer -1..1, pedals 0..1
+    std::uint32_t buttons = 0;                                         // HostPadButton bits
+};
+std::mutex g_wheel_mutex;
+WheelState g_wheel;
+
+WheelState wheel_state() {
+    std::lock_guard<std::mutex> lock(g_wheel_mutex);
+    return g_wheel;
+}
+
 void apply_pad() {
-    const gt4::quest::Pad pad = gt4::quest::currentPad();
-    const std::uint8_t lx = stick_byte(pad.leftX, false), ly = stick_byte(pad.leftY, true);
-    const std::uint8_t cross = pressure_byte(pad.cross), square = pressure_byte(pad.square);
+    gt4::quest::Pad pad = gt4::quest::currentPad();
+    std::uint8_t lx = stick_byte(pad.leftX, false), ly = stick_byte(pad.leftY, true);
+    std::uint8_t cross = pressure_byte(pad.cross), square = pressure_byte(pad.square);
+    // A connected wheel steers (no dead zone: the wheel's centre is exact), its pedals give
+    // throttle / brake pressure next to the triggers and its buttons add to the Touch buttons.
+    const WheelState wheel = wheel_state();
+    if (wheel.connected) {
+        lx = static_cast<std::uint8_t>(std::clamp(128.0f + wheel.steer * 127.5f, 0.0f, 255.0f));
+        cross = std::max(cross, pressure_byte(wheel.throttle));
+        square = std::max(square, pressure_byte(wheel.brake));
+        pad.buttons |= wheel.buttons;
+        if (cross) pad.buttons |= gt4::quest::HostPadButtonCross;
+        if (square) pad.buttons |= gt4::quest::HostPadButtonSquare;
+    }
     static std::uint64_t last = ~0ull;
     const std::uint64_t state = (pad.buttons & 0xFFFFu) | (std::uint64_t(lx) << 16) | (std::uint64_t(ly) << 24) | (std::uint64_t(cross) << 32) |
                                 (std::uint64_t(square) << 40);
@@ -1062,4 +1089,35 @@ void android_main(android_app *app) {
     logf("[quest] activity destroyed");
     // NativeActivity reuses the process for the next launch; the game's globals are not re-entrant.
     _exit(0);
+}
+
+// ---------------------------------------------------------------- Wheel.java (USB steering wheel)
+
+extern "C" JNIEXPORT void JNICALL Java_online_portroyale_gt4vr_Wheel_nativeState(JNIEnv *, jclass, jboolean connected, jfloat steer,
+                                                                             jfloat throttle, jfloat brake, jfloat clutch, jint buttons) {
+    std::lock_guard<std::mutex> lock(g_wheel_mutex);
+    g_wheel.connected = connected;
+    g_wheel.steer = steer;
+    g_wheel.throttle = throttle;
+    g_wheel.brake = brake;
+    g_wheel.clutch = clutch;
+    g_wheel.buttons = static_cast<std::uint32_t>(buttons) & 0xFFFFu;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_online_portroyale_gt4vr_Wheel_nativeLog(JNIEnv *env, jclass, jstring msg) {
+    const char *s = env->GetStringUTFChars(msg, nullptr);
+    if (!s) return;
+    std::fprintf(stderr, "%s\n", s);  // log.txt + logcat (redirect_stderr)
+    env->ReleaseStringUTFChars(msg, s);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_online_portroyale_gt4vr_Wheel_nativeConfig(JNIEnv *env, jclass, jstring key, jint fallback) {
+    const char *s = env->GetStringUTFChars(key, nullptr);
+    if (!s) return fallback;
+    const std::string value = config_string(s, "");
+    env->ReleaseStringUTFChars(key, s);
+    if (value.empty()) return fallback;
+    char *end = nullptr;
+    const long v = std::strtol(value.c_str(), &end, 10);
+    return end && end != value.c_str() ? static_cast<jint>(v) : fallback;
 }
