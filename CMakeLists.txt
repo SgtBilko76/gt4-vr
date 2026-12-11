@@ -63,10 +63,22 @@ add_library(ps2runtime STATIC
     runtime/src/iop/cdvdfsv.cpp)
 target_include_directories(ps2runtime PUBLIC runtime/include)
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
+if(WIN32)
+    # Windows cross build (cmake/mingw-w64-x86-64-ucrt.cmake): the portable
+    # sources include POSIX header names; cmake/mingw-compat provides them on
+    # top of winsock. ws2_32 carries the socket implementation. The compat
+    # header is force-included everywhere: several files call std::getenv()
+    # without <cstdlib>, which glibc pulls in indirectly but mingw does not.
+    target_include_directories(ps2runtime PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw-compat")
+    target_link_libraries(ps2runtime PUBLIC ws2_32)
+    target_compile_options(ps2runtime PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw-compat/win32_compat.hpp")
+endif()
 
 set(PS2_WGPU_DIR "${CMAKE_SOURCE_DIR}/third_party/wgpu-native" CACHE PATH "wgpu-native release folder")
 # Android (Quest) draws with the PCSX2 GS bridge, never with the wgpu GS.
-if(NOT ANDROID AND (EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a"))
+# Windows: the wgpu GS needs the Windows wgpu-native DLL, which is not vendored
+# yet; until it is, the Windows build runs without PS2_GPU (headless/network first).
+if(NOT ANDROID AND NOT WIN32 AND (EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a"))
     set(PS2_GS_WGSL "${CMAKE_BINARY_DIR}/gs_wgsl.cpp")
     add_custom_command(OUTPUT "${PS2_GS_WGSL}"
         COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/runtime/src/gs/gpu/gs.wgsl -DOUT=${PS2_GS_WGSL} -DNAME=kGsShader -P ${CMAKE_SOURCE_DIR}/cmake/embed.cmake
@@ -165,14 +177,21 @@ if(PS2_GENERATED)
     add_executable(ps2run host/main.cpp quest/host/gt4_camera.cpp quest/host/gt4_lan.cpp quest/host/gt4_display.cpp quest/host/gt4_results.cpp quest/host/online_panel.cpp quest/host/gt4_settings.cpp)
     target_compile_definitions(ps2run PRIVATE PS2_GT4_CAMERA)
     target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    if(WIN32)
+        target_compile_options(ps2run PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw-compat/win32_compat.hpp")
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         target_sources(ps2run PRIVATE host/profile.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_PROFILE)
     endif()
     find_package(SDL2 QUIET)
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
-        target_sources(ps2run PRIVATE host/window.cpp)
+        target_sources(ps2run PRIVATE host/window.cpp host/wheel.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
-        target_link_libraries(ps2run PRIVATE SDL2::SDL2)
+        if(TARGET SDL2::SDL2-static)
+            target_link_libraries(ps2run PRIVATE SDL2::SDL2-static)
+        else()
+            target_link_libraries(ps2run PRIVATE SDL2::SDL2)
+        endif()
     endif()
 endif()

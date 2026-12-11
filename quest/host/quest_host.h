@@ -48,6 +48,12 @@ struct Pad
 void publishPad(const Pad &pad);
 Pad currentPad();
 
+// USB steering wheel (Wheel.java -> quest_main.cpp): the G920 HID button mask (bit n-1 = button n)
+// and whether it is connected. The XR thread reads them for the wheel's long-press controls:
+// Select (button 8) held switches the race view, Start (button 7) held re-centres the screen.
+uint32_t wheelButtons();
+bool wheelConnected();
+
 // Fukami's in-game menu (src/app/fukami_menu.h): the XR thread asks for a toggle and posts
 // navigation keys (RRV_PCSX2_GS_UI_KEY_* values); the presentation drains them on the game's
 // main thread.

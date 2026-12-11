@@ -40,6 +40,7 @@ constexpr std::uint32_t kMaxChunk = 1u << 20;
 std::map<std::uint32_t, std::string> g_tail;  // per stream object
 int g_patched = 0;
 bool g_log = false;
+bool g_netfix = false;
 
 std::string pattern(const char *widget, std::uint8_t widget_index, std::uint8_t line)
 {
@@ -80,6 +81,31 @@ void scan(std::uint32_t stream, std::uint32_t from, std::uint32_t to)
         ++g_patched;
         std::fprintf(stderr, "[gt4lan] Multi-LAN Race shown: %s line at 0x%08X\n", p.c_str() + 2, at);
     }
+    // PS2_GT4_NETFIX=1: the game's own script bug. network.adc onLoad runs
+    // `if (main::game::major_menu_page == "") startPage(ConnectRoot) else
+    // startPage(NetworkProject[major_menu_page])`. arcade's Multi-LAN entry sets
+    // major_menu_page = "MatchingRoot", an ArcadeProject root, so NetworkProject["MatchingRoot"] is
+    // nil and startPage(nil) jumps to address 0 (the EE halts; the GT4 spinner freezes forever).
+    // Turning that "==" into a "!=" opens ConnectRoot ("Online Entry") instead, which works.
+    static const std::string netfix = std::string("\x0f\x00major_menu_page\xa4\x00\x00\x00\x1d\x00\x00\xa4\x00\x00\x00\x05\x02\x00==", 33);
+    if (g_netfix)
+    {
+        const auto hit = data.find(netfix);
+        if (hit != std::string::npos)
+        {
+            const std::size_t first = hit + netfix.size() - 2;  // index of the first '='
+            if (first >= tail.size())
+            {
+                const auto at = static_cast<std::uint32_t>(from + (first - tail.size()));
+                ps2::st8(at, '!');
+                ++g_patched;
+                std::fprintf(stderr, "[gt4lan] network onLoad: major_menu_page == \"\ "
+                                     "-> != at 0x%08X (Multi-LAN opens the Online Entry screen)\n", at);
+            }
+            else if (hit + netfix.size() - 1 >= tail.size())
+                std::fprintf(stderr, "[gt4lan] network onLoad pattern split across pieces, not patched\n");
+        }
+    }
     tail = data.size() > kOverlap ? data.substr(data.size() - kOverlap) : data;
 }
 
@@ -88,6 +114,7 @@ void scan(std::uint32_t stream, std::uint32_t from, std::uint32_t to)
 void installSpecIIMenu()
 {
     g_log = std::getenv("PS2_GT4_LANLOG") != nullptr;
+    g_netfix = std::getenv("PS2_GT4_NETFIX") != nullptr;
     for (const OutputSite &site : kOutputFull)
     ps2::set_probe_hook(site.pc, [reg = site.stream_reg](ps2::Cpu &c) {
         const std::uint32_t stream = c.r[reg].w[0];

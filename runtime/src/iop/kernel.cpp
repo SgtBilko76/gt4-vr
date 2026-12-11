@@ -1,4 +1,5 @@
 #include "kernel.hpp"
+#include <fstream>
 #include "dev9.hpp"
 
 #include "hw.hpp"
@@ -696,6 +697,12 @@ std::int32_t load_module_buffer(const std::vector<std::uint8_t> &data, const std
                                 std::function<void(int, int)> done) {
     using namespace kernel;
     const std::string name = module_name_of(path);
+    if (const char *dir = std::getenv("PS2_DUMP_MODULES")) {
+        std::string out = dir;
+        out += "/";
+        out += name;
+        if (auto f = std::ofstream(out, std::ios::binary)) f.write(reinterpret_cast<const char *>(data.data()), data.size());
+    }
     auto hle = g_hle_modules.find(name);
     if (hle != g_hle_modules.end()) {
         if (g_trace_modules) std::fprintf(stderr, "[iop] %s handled natively\n", name.c_str());

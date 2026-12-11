@@ -14,6 +14,7 @@
 // PCSX2 GS switches), the rest are host settings.
 #include "quest_host.h"
 #include "quest_xr.h"
+#include "gt4_settings.h"
 
 #include "ps2/system.hpp"
 #include "../../runtime/src/gs/pcsx2_bridge.hpp"
@@ -494,6 +495,25 @@ WheelState wheel_state() {
     std::lock_guard<std::mutex> lock(g_wheel_mutex);
     return g_wheel;
 }
+}  // anonymous namespace (closed: the gt4::quest seam below must be global, not (anon)::gt4)
+
+// gt4::quest seam (quest_host.h): the XR thread reads the wheel's G920 HID buttons and connection
+// state for the wheel's long-press controls (Select held switches the race view, Start held
+// re-centres the screen). g_wheel / g_wheel_mutex are file-local above, still in scope here.
+namespace gt4::quest
+{
+std::uint32_t wheelButtons() {
+    std::lock_guard<std::mutex> lock(g_wheel_mutex);
+    return g_wheel.wheel_buttons;
+}
+bool wheelConnected() {
+    std::lock_guard<std::mutex> lock(g_wheel_mutex);
+    return g_wheel.connected;
+}
+} // namespace gt4::quest
+
+namespace  // anonymous namespace (reopened for the file-local helpers that follow)
+{
 
 // config.txt wheel_dfp (default 1): the wheel is a Logitech Driving Force Pro on the PS2's USB port
 // (runtime iop/usb.cpp), with the game's own wheel support and force feedback; 0 = it drives the
@@ -527,12 +547,70 @@ void apply_pad() {
     gt4::quest::Pad pad = gt4::quest::currentPad();
     std::uint8_t lx = stick_byte(pad.leftX, false), ly = stick_byte(pad.leftY, true);
     std::uint8_t cross = pressure_byte(pad.cross), square = pressure_byte(pad.square);
-    // A connected wheel steers (no dead zone: the wheel's centre is exact), its pedals give
-    // throttle / brake pressure next to the triggers and its buttons add to the Touch buttons.
     const WheelState wheel = wheel_state();
-    const bool dfp = wheel_dfp_mode();
+    const gt4::settings::Values set = gt4::settings::get();
+    // In-game rumble (both paths): the game's pad motors on the Touch controller.
+    const std::uint16_t motors = ps2::pad_rumble(0);
+    const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
+    const bool weak = motors & 1u;
+    gt4::quest::setRumble(static_cast<float>(strong), static_cast<float>(weak ? 1.0 : 0.0));
+    // VR menu > Settings > Steering > Player 1 = wheel: the wheel is player 1 on pad 0 and the
+    // Touch controller player 2 on pad 1 - two independent controllers, like GT4's local 2P.
+    // Player 1 = Quest controller (default): the Touch steers and a connected wheel merges into
+    // its pad as before; with config wheel_dfp=1 the wheel is a Driving Force Pro on the PS2's
+    // USB port instead.
+    const bool dfp = wheel_dfp_mode() && !set.p1_wheel;
     if (dfp) apply_wheel_dfp(wheel);
+    // Ensure the Touch pad (port 0) is connected so it can drive the menus (its D-pad works).
+    // The wheel's DFP (above) drives steering/pedals. Both coexist: GT4 prefers the Touch pad
+    // over the wheel in the menus, but the wheel's steering and pedals still work in the race.
+    static bool pad_ensured = false;
+    if (!pad_ensured) {
+        pad_ensured = true;
+        ps2::set_pad_connected(0, true);
+        logf("[quest] Touch pad connected (coexists with wheel)");
+    }
     if (wheel.connected && !dfp) {
+        if (set.p1_wheel) {
+            // The wheel drives player 1 (pad 0): GT4's default pad steering is the left stick
+            // (analog), so the wheel's rotation drives it; its pedals are Cross (throttle) /
+            // Square (brake) pressure and its buttons already use the Touch layout (A = throttle,
+            // B = back, X = handbrake, Y = view, paddles = shift, RSB = Start). The Touch drives
+            // player 2 with its normal layout.
+            std::uint16_t w = wheel.buttons & ~(gt4::quest::HostPadButtonLeft | gt4::quest::HostPadButtonRight);
+            std::uint8_t wc = pressure_byte(wheel.throttle), ws = pressure_byte(wheel.brake);
+            std::uint8_t wlx = stick_byte(wheel.steer, false);
+            if (wc) w |= gt4::quest::HostPadButtonCross;
+            if (ws) w |= gt4::quest::HostPadButtonSquare;
+            std::uint16_t t = pad.buttons;
+            if (cross) t |= gt4::quest::HostPadButtonCross;
+            if (square) t |= gt4::quest::HostPadButtonSquare;
+            struct S2 {
+                std::uint16_t w, t;
+                std::uint8_t wc, ws, cross, square, wlx, lx, ly;
+            };
+            static S2 last2{};
+            const S2 s2{w, t, wc, ws, cross, square, wlx, lx, ly};
+            if (std::memcmp(&s2, &last2, sizeof s2) == 0) return;
+            last2 = s2;
+            ps2::set_pad_connected(0, true);
+            ps2::set_pad_connected(1, true);
+            ps2::set_pad_pressure(14, wc ? wc : 255, 0);
+            ps2::set_pad_pressure(15, ws ? ws : 255, 0);
+            ps2::set_pad_buttons(w, 0);
+            ps2::set_pad_axis(0, 128, 0);  // right stick centred
+            ps2::set_pad_axis(1, 128, 0);
+            ps2::set_pad_axis(2, wlx, 0);  // wheel steering
+            ps2::set_pad_axis(3, 128, 0);
+            ps2::set_pad_pressure(14, cross ? cross : 255, 1);
+            ps2::set_pad_pressure(15, square ? square : 255, 1);
+            ps2::set_pad_buttons(t, 1);
+            ps2::set_pad_axis(0, 128, 1);
+            ps2::set_pad_axis(1, 128, 1);
+            ps2::set_pad_axis(2, lx, 1);
+            ps2::set_pad_axis(3, ly, 1);
+            return;
+        }
         lx = static_cast<std::uint8_t>(std::clamp(128.0f + wheel.steer * 127.5f, 0.0f, 255.0f));
         cross = std::max(cross, pressure_byte(wheel.throttle));
         square = std::max(square, pressure_byte(wheel.brake));
@@ -543,10 +621,6 @@ void apply_pad() {
     static std::uint64_t last = ~0ull;
     const std::uint64_t state = (pad.buttons & 0xFFFFu) | (std::uint64_t(lx) << 16) | (std::uint64_t(ly) << 24) | (std::uint64_t(cross) << 32) |
                                 (std::uint64_t(square) << 40);
-    const std::uint16_t motors = ps2::pad_rumble(0);
-    const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
-    const bool weak = motors & 1u;
-    gt4::quest::setRumble(static_cast<float>(strong), static_cast<float>(weak ? 1.0 : 0.0));
     if (state == last) return;
     last = state;
     ps2::set_pad_pressure(14, cross ? cross : 255, 0);
@@ -1161,7 +1235,20 @@ extern "C" JNIEXPORT void JNICALL Java_online_portroyale_gt4vr_Wheel_nativeLog(J
 extern "C" JNIEXPORT jint JNICALL Java_online_portroyale_gt4vr_Wheel_nativeConfig(JNIEnv *env, jclass, jstring key, jint fallback) {
     const char *s = env->GetStringUTFChars(key, nullptr);
     if (!s) return fallback;
-    const std::string value = config_string(s, "");
+    std::string value = config_string(s, "");
+    // The VR menu (Settings > Steering) is the source of truth for the wheel's driving feel;
+    // config.txt only covers what the menu does not (wheel_ff, wheel_ff_invert, wheel_debug).
+    const gt4::settings::Values set = gt4::settings::get();
+    if (std::strcmp(s, "wheel_dfp") == 0)
+        value = set.p1_wheel ? "0" : (value.empty() ? "1" : value);
+    else if (std::strcmp(s, "wheel_ffb") == 0)
+        value = set.wheel_ffb ? "1" : "0";
+    else if (std::strcmp(s, "wheel_spring") == 0)
+        value = std::to_string(set.wheel_spring_pct);
+    else if (std::strcmp(s, "wheel_pedal_swap") == 0)
+        value = set.wheel_pedal_swap ? "1" : "0";
+    else if (std::strcmp(s, "wheel_range") == 0)
+        value = std::to_string(set.wheel_range);
     env->ReleaseStringUTFChars(key, s);
     if (value.empty()) return fallback;
     char *end = nullptr;

@@ -194,8 +194,18 @@ int dial(const std::string &host, const std::string &port) {
         const int flags = fcntl(s, F_GETFL, 0);
         fcntl(s, F_SETFL, flags | O_NONBLOCK);
         int rc = connect(s, a->ai_addr, a->ai_addrlen);
-        if (rc != 0 && errno == EINPROGRESS) {
-            pollfd p{s, POLLOUT, 0};
+#ifdef _WIN32
+        // Winsock reports the in-progress connect through WSAGetLastError, not errno.
+        const bool in_progress = rc != 0 && WSAGetLastError() == WSAEINPROGRESS;
+#else
+        const bool in_progress = rc != 0 && errno == EINPROGRESS;
+#endif
+        if (in_progress) {
+            // Member assignment instead of brace init: winsock's pollfd uses a
+            // 64-bit SOCKET fd, which brace init from an int would narrow.
+            pollfd p{};
+            p.fd = s;
+            p.events = POLLOUT;
             int err = 0;
             socklen_t len = sizeof err;
             rc = (poll(&p, 1, 5000) == 1 && getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0) ? 0 : -1;
@@ -273,7 +283,12 @@ void run() {
         auto last_ping = std::chrono::steady_clock::now();
         while (ok) {
             if (g_regroup.load()) break;
-            pollfd fds[2] = {{ctl, POLLIN, 0}, {relay, POLLIN, 0}};
+            // Member assignment instead of brace init (winsock pollfd fd is 64-bit).
+            pollfd fds[2]{};
+            fds[0].fd = ctl;
+            fds[0].events = POLLIN;
+            fds[1].fd = relay;
+            fds[1].events = POLLIN;
             if (poll(fds, 2, 250) < 0) break;
             char buf[16384];
             if (fds[0].revents) {

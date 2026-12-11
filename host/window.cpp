@@ -1,6 +1,7 @@
 #include "window.hpp"
 
 #include "ps2/system.hpp"
+#include "wheel.hpp"
 
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -139,11 +140,18 @@ void rumble(int port) {
     last_strong[port] = strong;
     last_weak[port] = weak;
     sent[port] = now;
-    SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * 65535.0), weak ? 0xFFFF : 0, strong > 0.0 || weak ? 200 : 0);
+    // GT4PC_PAD_RUMBLE=0..100 (launcher's Rumble slider), 100 when unset.
+    static const double scale = [] {
+        const char *v = std::getenv("GT4PC_PAD_RUMBLE");
+        return v && *v ? std::clamp(std::atoi(v), 0, 100) / 100.0 : 1.0;
+    }();
+    SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * scale * 65535.0), weak ? static_cast<Uint16>(scale * 65535.0) : 0,
+                             (strong > 0.0 || weak) && scale > 0.0 ? 200 : 0);
 }
 
 // a new controller takes the first free port, the second one plugs in player 2
 void open_pad(int device) {
+    if (desktop_wheel::claims(device)) return;  // the wheel is a wheel, not a second gamepad
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
     for (SDL_GameController *pad : g_pads)
         if (pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) return;
@@ -208,7 +216,8 @@ void poll() {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_QUIT) ps2::halt("window closed");
-        if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) {
+        const bool alt_enter = e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_RETURN && (e.key.keysym.mod & KMOD_ALT);
+        if (e.type == SDL_KEYDOWN && (e.key.keysym.scancode == SDL_SCANCODE_F11 || alt_enter) && !e.key.repeat) {
             const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
             SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
             SDL_ShowCursor(full ? SDL_ENABLE : SDL_DISABLE);
@@ -223,6 +232,8 @@ void poll() {
             ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
         }
         if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
+        if (e.type == SDL_JOYDEVICEADDED) desktop_wheel::open();
+        if (e.type == SDL_JOYDEVICEREMOVED) desktop_wheel::on_removed(e.jdevice.which);
         if (e.type == SDL_CONTROLLERDEVICEREMOVED)
             for (SDL_GameController *&pad : g_pads)
                 if (pad && e.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))) {
@@ -232,6 +243,7 @@ void poll() {
     }
     poll_port(0);
     poll_port(1);
+    desktop_wheel::poll();
 }
 
 void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
@@ -363,7 +375,7 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
 }
 
 bool open_window(bool fullscreen) {
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC) != 0) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
@@ -373,12 +385,30 @@ bool open_window(bool fullscreen) {
     const Uint32 metal = 0u;
 #endif
     const Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | metal | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
-    g_window = SDL_CreateWindow("ps2-web-recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ps2::g_options.widescreen ? 1280 : 960, 720, flags);
+    // Launcher settings: PS2_WINDOW_TITLE, PS2_WINDOW_SIZE=WxH, PS2_WINDOW_FILTER=nearest.
+    const char *title = std::getenv("PS2_WINDOW_TITLE");
+    int win_w = ps2::g_options.widescreen ? 1280 : 960, win_h = 720;
+    if (const char *size = std::getenv("PS2_WINDOW_SIZE")) {
+        int w = 0, h = 0;
+        if (std::sscanf(size, "%dx%d", &w, &h) == 2 && w >= 320 && h >= 240) {
+            SDL_DisplayMode dm{};
+            // never larger than the monitor: the window would open off screen
+            if (SDL_GetDesktopDisplayMode(0, &dm) == 0 && (w > dm.w || h > dm.h)) {
+                const double k = std::min(static_cast<double>(dm.w) / w, static_cast<double>(dm.h) / h) * 0.95;
+                w = static_cast<int>(w * k);
+                h = static_cast<int>(h * k);
+            }
+            win_w = w;
+            win_h = h;
+        }
+    }
+    g_window = SDL_CreateWindow(title && *title ? title : "ps2-web-recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, flags);
     if (!g_window) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    const char *filter = std::getenv("PS2_WINDOW_FILTER");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, filter && std::strcmp(filter, "nearest") == 0 ? "nearest" : "linear");
     SDL_AudioSpec want{}, have{};
     want.freq = 48000;
     want.format = AUDIO_S16SYS;
@@ -390,7 +420,8 @@ bool open_window(bool fullscreen) {
         ps2::set_audio_sink(queue_audio);
     }
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
-        if (SDL_IsGameController(i)) open_pad(i);
+        if (SDL_IsGameController(i) && !desktop_wheel::claims(i)) open_pad(i);
+    desktop_wheel::open();
     if (fullscreen) SDL_ShowCursor(SDL_DISABLE);
     return true;
 }

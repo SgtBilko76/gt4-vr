@@ -60,6 +60,8 @@ constexpr unsigned kPorts = 2;
 
 const bool g_trace = [] { const char *v = std::getenv("PS2_USB_TRACE"); return v && *v == '1'; }();
 // PS2_USB_FAKE_WHEEL=1: a centred wheel is plugged in without a host (PC tests of the enumeration).
+// PS2_USB_WHEEL_LOG=1: prints the DFP report the game polls (8 bytes, 1 Hz): steering (14-bit),
+// buttons, hat, throttle, brake -- for testing a host's wheel mapping without a real wheel.
 const bool g_fake = [] { const char *v = std::getenv("PS2_USB_FAKE_WHEEL"); return v && *v == '1'; }();
 
 // Registers (word index)
@@ -158,6 +160,8 @@ void dev_reset() {
     g_dev.report_sent = false;
 }
 
+static bool wheel_log_once = false;
+
 void input_report(std::uint8_t r[8]) {
     UsbWheel w;
     {
@@ -175,6 +179,13 @@ void input_report(std::uint8_t r[8]) {
     r[5] = w.throttle;
     r[6] = w.brake;
     r[7] = 0x11;
+    static const bool log = std::getenv("PS2_USB_WHEEL_LOG") != nullptr;
+    if (log && !wheel_log_once) {
+        wheel_log_once = true;
+        std::fprintf(stderr, "[usb] wheel report: steering %u, buttons %04X, hat %u, throttle %u, brake %u\n",
+                     static_cast<unsigned>(w.steering), static_cast<unsigned>(w.buttons), static_cast<unsigned>(w.hat),
+                     static_cast<unsigned>(w.throttle), static_cast<unsigned>(w.brake));
+    }
 }
 
 void force_command(const std::uint8_t *data, std::size_t len) {

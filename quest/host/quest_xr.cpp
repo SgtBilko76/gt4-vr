@@ -1608,6 +1608,8 @@ private:
         XrFrameBeginInfo begin_info{XR_TYPE_FRAME_BEGIN_INFO};
         if (XR_FAILED(xrBeginFrame(m_session, &begin_info)))
             return;
+        // Wheel long-press controls (Select = VR view toggle, Start = recenter) run every frame.
+        UpdateWheelControls(frame_state.predictedDisplayTime);
         if (m_focused)
         {
             UpdateInput();
@@ -2156,6 +2158,40 @@ private:
         }
     }
 
+    // Wheel long-press controls (owner 2026-11-26): the G920 has no "both stick clicks" for the
+    // VR view switch, so its own buttons take the role. Select (button 8, View) held kWheelHoldS
+    // switches the race view (curved screen <-> head-tracked VR), and Start (button 7, Menu) held
+    // that long re-centres the screen straight ahead of the head. A short press still reaches the
+    // game as a normal button (it is never swallowed).
+    void UpdateWheelControls(XrTime xr_time)
+    {
+        static constexpr double kWheelHoldS = 0.7;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const bool connected = gt4::quest::wheelConnected();
+        const std::uint32_t b = gt4::quest::wheelButtons();
+        auto step = [&](bool pressed, double &down, bool &fired, const char *name, auto action) {
+            if (!pressed) { down = -1.0; fired = false; return; }
+            if (down < 0.0) { down = now; return; }
+            if (!fired && now - down >= kWheelHoldS)
+            {
+                fired = true;
+                action();
+                XR_LOG("wheel %s long-press", name);
+            }
+        };
+        step(connected && (b & (1u << 7)), m_wheel_select_down, m_wheel_select_fired, "Select (View)", [this] {
+            if (!g_vr_allowed.load(std::memory_order_relaxed))
+                return;
+            if (g_racing.load(std::memory_order_relaxed))
+                gt4::quest::setCurvedView(!gt4::quest::curvedView());
+            else
+                XR_LOG("VR view: wheel Select - not racing, stays on the curved screen");
+        });
+        step(connected && (b & (1u << 6)), m_wheel_start_down, m_wheel_start_fired, "Start (Menu)", [this, xr_time] {
+            PlaceScreen(xr_time);
+        });
+    }
+
     // PS2 rumble -> Touch haptics: large motor leans left, small motor right (ARMSX2-3D).
     void UpdateHaptics()
     {
@@ -2334,6 +2370,8 @@ private:
     std::chrono::steady_clock::time_point m_haptic_applied_at[2] = {};
     TouchMapper m_mapper;
     double m_lastInputLog = 0.0;
+    double m_wheel_select_down = -1.0, m_wheel_start_down = -1.0;
+    bool m_wheel_select_fired = false, m_wheel_start_fired = false;
 };
 } // namespace
 

@@ -465,7 +465,12 @@ void install_iop_side() {
         iop::write32(sd + 4, s.func);
         iop::write32(sd + 8, s.buf);
         g_servers[id] = s;
-        if (iop::kernel::g_trace_modules) std::fprintf(stderr, "[sif] server 0x%08X registered (func 0x%08X buf 0x%08X)\n", id, s.func, s.buf);
+        if (iop::kernel::g_trace_modules) {
+            std::string owner = "?";
+            for (const auto &[mid, m] : iop::kernel::modules())
+                if (s.func >= m.base && s.func < m.base + m.size) owner = m.name;
+            std::fprintf(stderr, "[sif] server 0x%08X registered by %s (func 0x%08X buf 0x%08X)\n", id, owner.c_str(), s.func, s.buf);
+        }
         auto b = g_binds.find(id);
         if (b != g_binds.end()) {
             send(&b->second.reply, sizeof(Rend));

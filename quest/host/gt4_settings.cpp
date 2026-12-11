@@ -25,6 +25,8 @@ Values clamp(Values v) {
     v.screen_distance_m = std::round(v.screen_distance_m / kDistanceStepM) * kDistanceStepM;
     v.screen_size_pct = std::clamp(v.screen_size_pct, kMinSizePct, kMaxSizePct);
     v.stereo_pct = std::clamp(v.stereo_pct, kMinStereoPct, kMaxStereoPct);
+    v.wheel_spring_pct = std::clamp(v.wheel_spring_pct, kMinSpringPct, kMaxSpringPct);
+    v.wheel_range = v.wheel_range >= 360 ? 450 : 270;
     return v;
 }
 
@@ -38,6 +40,11 @@ void save_locked() {
         std::fprintf(f, "STEREO_PCT=%d\n", g_values.stereo_pct);
         std::fprintf(f, "SWAP_TRIGGERS=%d\n", g_values.swap_triggers ? 1 : 0);
         std::fprintf(f, "SWAP_GRIPS=%d\n", g_values.swap_grips ? 1 : 0);
+        std::fprintf(f, "P1_WHEEL=%d\n", g_values.p1_wheel ? 1 : 0);
+        std::fprintf(f, "WHEEL_FFB=%d\n", g_values.wheel_ffb ? 1 : 0);
+        std::fprintf(f, "WHEEL_SPRING_PCT=%d\n", g_values.wheel_spring_pct);
+        std::fprintf(f, "WHEEL_PEDAL_SWAP=%d\n", g_values.wheel_pedal_swap ? 1 : 0);
+        std::fprintf(f, "WHEEL_RANGE=%d\n", g_values.wheel_range);
         std::fclose(f);
         std::rename(tmp.c_str(), g_path.c_str());
     }
@@ -60,6 +67,11 @@ void load(const std::string &path) {
         else if (key == "STEREO_PCT") v.stereo_pct = std::atoi(value.c_str());
         else if (key == "SWAP_TRIGGERS") v.swap_triggers = std::atoi(value.c_str()) != 0;
         else if (key == "SWAP_GRIPS") v.swap_grips = std::atoi(value.c_str()) != 0;
+        else if (key == "P1_WHEEL") v.p1_wheel = std::atoi(value.c_str()) != 0;
+        else if (key == "WHEEL_FFB") v.wheel_ffb = std::atoi(value.c_str()) != 0;
+        else if (key == "WHEEL_SPRING_PCT") v.wheel_spring_pct = std::atoi(value.c_str());
+        else if (key == "WHEEL_PEDAL_SWAP") v.wheel_pedal_swap = std::atoi(value.c_str()) != 0;
+        else if (key == "WHEEL_RANGE") v.wheel_range = std::atoi(value.c_str());
     }
     g_values = clamp(v);
     g_version.fetch_add(1);

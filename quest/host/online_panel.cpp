@@ -112,7 +112,10 @@ int g_page = kSettings;
 int g_scroll = 0;
 int g_sel = 0;      // selected row on the lobby page
 int g_set_sel = 0;  // selected row on the settings page
-enum SettingRow { kRowDistance, kRowSize, kRowStereo, kRowTriggers, kRowGrips, kRowReset, kSettingRows };
+enum SettingRow {
+    kRowP1, kRowFfb, kRowSpring, kRowPedals, kRowRange, kRowWheelMenu,
+    kRowDistance, kRowSize, kRowStereo, kRowTriggers, kRowGrips, kRowReset, kSettingRows
+};
 
 void fetch_loop() {
     for (;;) {
@@ -436,11 +439,27 @@ void draw_settings(Canvas &cv) {
         std::string value, hint;
         bool arrows;
     };
-    char dist[32], size[32], depth[32];
+    char dist[32], size[32], depth[32], spring[32], range_s[32];
     std::snprintf(dist, sizeof dist, "%.2f m", v.screen_distance_m);
     std::snprintf(size, sizeof size, "%d %%", v.screen_size_pct);
     std::snprintf(depth, sizeof depth, v.stereo_pct ? "%d %%" : "off (flat)", v.stereo_pct);
+    std::snprintf(spring, sizeof spring, "%d %%", v.wheel_spring_pct);
+    std::snprintf(range_s, sizeof range_s, "%d deg", v.wheel_range);
     const Row rows[kSettingRows] = {
+        {"Steering (G920)", "Player 1",
+         v.p1_wheel ? "Wheel" : "Quest controller",
+         "A or left/right: choose what drives player 1. Wheel unplugged: the controller steers again.", false},
+        {nullptr, "Force feedback", v.wheel_ffb ? "On" : "Off",
+         "The wheel's road feel: the centring spring in wheel mode, the game's force in Driving Force Pro mode.", false},
+        {nullptr, "FFB strength", spring,
+         "How strong the force feedback is (the spring / the game force), 30 % = default.", true},
+        {nullptr, "Pedals", v.wheel_pedal_swap ? "right = brake" : "right = throttle",
+         "A or left/right: swap which wheel pedal is the throttle and which is the brake.", false},
+        {nullptr, "Wheel rotation", range_s,
+         "How many degrees of in-game steering the wheel's full turn covers. 270 deg = fast, 450 deg = precise.", false},
+        {nullptr, "VR menu button", "Menu: press / hold",
+         "The wheel's centre Menu button: a short press opens or closes the VR menu, hold 0.7 s to re-centre the "
+         "screen. In-game pause is now on RSB.", false},
         {"Screen", "Distance", dist, "How far away the screen is (the curved screen and the menus). Default 3.00 m.", true},
         {nullptr, "Size", size, "Width of the screen, 100 % = default. Bigger = more of your view.", true},
         {"VR view", "3D strength", depth,
@@ -532,6 +551,15 @@ namespace {
 void change_setting(int dx) {
     gt4::settings::Values v = gt4::settings::get();
     switch (g_set_sel) {
+    case kRowP1: v.p1_wheel = !v.p1_wheel; break;
+    case kRowFfb: v.wheel_ffb = !v.wheel_ffb; break;
+    case kRowSpring:
+        if (!dx) return;
+        v.wheel_spring_pct += dx * gt4::settings::kSpringStepPct;
+        break;
+    case kRowPedals: v.wheel_pedal_swap = !v.wheel_pedal_swap; break;
+    case kRowRange: v.wheel_range = v.wheel_range == 270 ? 450 : 270; break;
+    case kRowWheelMenu: return;  // info row
     case kRowDistance:
         if (!dx) return;
         v.screen_distance_m += dx * gt4::settings::kDistanceStepM;

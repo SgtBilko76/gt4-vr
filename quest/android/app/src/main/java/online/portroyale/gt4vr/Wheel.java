@@ -26,17 +26,21 @@ import java.util.Map;
  * by usage, not by fixed offsets) and sets it up over HID++ 2.0 feature 0x8123 like Linux
  * hid-logitech-hidpp: reset forces, steering range (aperture), gain, centring spring.
  *
- * Two modes (config.txt wheel_dfp):
- *  1 (default): the game sees a Logitech Driving Force Pro on the PS2's USB port (runtime
- *    iop/usb.cpp): full steering resolution, the game's wheel physics and its force feedback, which
- *    FfSender turns into HID++ effects on the G920. The steering range follows the game (900 / 200).
+ * Two modes (config.txt wheel_dfp, overridden by the VR menu Settings > Steering):
+ *  VR menu Player 1 = wheel: the wheel is player 1 on the DualShock 2 and the Touch controller
+ *    is player 2 (quest_main.cpp apply_pad).
+ *  1: the game sees a Logitech Driving Force Pro on the PS2's USB port (runtime iop/usb.cpp):
+ *    full steering resolution, the game's wheel physics and its force feedback, which FfSender
+ *    turns into HID++ effects on the G920. The steering range follows the game (900 / 200).
  *  0: the wheel drives the DualShock 2 (stick, Cross / Square pressure); wheel_range (degrees,
  *    180..900, default 270) and a centring spring.
  * nativeState: steering -1..1 over the wheel's current range, pedals 0..1, DualShock 2 button bits,
  * the raw wheel buttons (bit n-1 = HID button n) and the hat (0-7 clockwise from up, 8 = centred).
- * config.txt: wheel_spring (centring spring in %, 0..100, default 30; DFP mode: the game's default
- * spring), wheel_ff (force feedback strength %, default 100), wheel_ff_invert=1 (flip the force
- * direction), wheel_debug=1 (log raw reports and force commands).
+ * VR menu Settings > Steering (gt4_settings, served by nativeConfig): Player 1, force feedback
+ * on/off, FFB strength (the centring spring / the game force), pedal swap (which pedal is the
+ * throttle), wheel rotation (270 / 450 deg). config.txt: wheel_ff (force feedback strength %,
+ * default 100), wheel_ff_invert=1 (flip the force direction), wheel_debug=1 (log raw reports and
+ * force commands).
  */
 final class Wheel implements Runnable {
     static native void nativeState(boolean connected, float steer, float throttle, float brake, float clutch, int buttons,
@@ -54,8 +58,9 @@ final class Wheel implements Runnable {
             CROSS = 1 << 14, SQUARE = 1 << 15;
     // G920 HID button n (usage n of the Button page) -> DualShock 2, like the Touch layout:
     // A Cross, B Triangle, X Circle (handbrake), Y Select (view), right paddle R2 (shift up),
-    // left paddle L2 (shift down), Menu Start, View Select, RSB R1, LSB L1, Xbox -.
-    private static final int[] BUTTON_MAP = {0, CROSS, TRIANGLE, CIRCLE, SELECT, R2, L2, START, SELECT, R1, L1, 0};
+    // left paddle L2 (shift down), Menu = VR menu (host long/short press, not a game button),
+    // View Select, RSB Start (in-game pause), LSB L1, Xbox -.
+    private static final int[] BUTTON_MAP = {0, CROSS, TRIANGLE, CIRCLE, SELECT, R2, L2, 0, SELECT, START, L1, 0};
     private static final int[] HAT_MAP = {UP, UP | RIGHT, RIGHT, RIGHT | DOWN, DOWN, DOWN | LEFT, LEFT, LEFT | UP};
 
     private final Context context;
@@ -64,6 +69,7 @@ final class Wheel implements Runnable {
     private Thread thread;
     private String askedFor = "";
     private boolean reported;
+    private long lastDevLog;
 
     Wheel(Context context) {
         this.context = context.getApplicationContext();
@@ -91,6 +97,14 @@ final class Wheel implements Runnable {
         }
     }
 
+    private void logDevices() {
+        StringBuilder sb = new StringBuilder("usb devices: ");
+        for (UsbDevice d : usb.getDeviceList().values())
+            sb.append(String.format(" %04x:%04x %s(perm=%s)", d.getVendorId(), d.getProductId(),
+                    d.getProductName() == null ? "?" : d.getProductName(), usb.hasPermission(d)));
+        log(sb.toString());
+    }
+
     private static void sleep(long ms) {
         try {
             Thread.sleep(ms);
@@ -111,6 +125,8 @@ final class Wheel implements Runnable {
     @Override
     public void run() {
         sleep(1500);  // config.txt is read by the native main thread
+        log("wheel thread started");
+        logDevices();
         while (running) {
             UsbDevice d = find();
             if (d == null) {
@@ -119,6 +135,8 @@ final class Wheel implements Runnable {
                     log("disconnected");
                     reported = false;
                 }
+                long now = SystemClock.uptimeMillis();
+                if (now - lastDevLog > 2000) { lastDevLog = now; logDevices(); }
                 sleep(700);
                 continue;
             }
@@ -399,17 +417,19 @@ final class Wheel implements Runnable {
                 return;
             }
             boolean dfp = nativeConfig("wheel_dfp", 1) != 0;
+            boolean ffb = nativeConfig("wheel_ffb", 1) != 0;
             int range = dfp ? 900 : Math.max(180, Math.min(900, nativeConfig("wheel_range", 270)));
-            int spring = Math.max(0, Math.min(100, nativeConfig("wheel_spring", 30)));
+            int spring = ffb ? Math.max(0, Math.min(100, nativeConfig("wheel_spring", 30))) : 0;
             boolean debug = nativeConfig("wheel_debug", 0) != 0;
-            springAutostart = !dfp;  // DFP: the game switches its default spring on and off
+            boolean pedalSwap = nativeConfig("wheel_pedal_swap", 0) != 0;
+            springAutostart = ffb && !dfp;  // DFP: the game switches its default spring on and off
             int hwRange = epOut != null ? setupForceFeedback(range, spring, nativeConfig("wheel_ff", 100)) : -1;
             // Without the aperture command the axis spans the wheel's 900 degrees: scale in software.
             float steerScale = hwRange > 0 ? 1.0f : 900.0f / range;
             log("ready: " + (dfp ? "Driving Force Pro mode" : "pad mode") + ", range " + range + " deg (" +
                     (hwRange > 0 ? "wheel" : "software") + "), debug " + debug);
             FfSender ff = null;
-            if (dfp && ffFeature >= 0) {
+            if (dfp && ffb && ffFeature >= 0) {
                 ff = new FfSender(debug, nativeConfig("wheel_ff_invert", 0) != 0);
                 ff.allocate();
                 ff.start();
@@ -461,7 +481,7 @@ final class Wheel implements Runnable {
                         hatPos = h;
                     }
                 }
-                nativeState(true, s, p[0], p[1], p[2], bits, rawButtons, hatPos);
+                nativeState(true, s, pedalSwap ? p[1] : p[0], pedalSwap ? p[0] : p[1], p[2], bits, rawButtons, hatPos);
                 reported = true;
                 long now = SystemClock.uptimeMillis();
                 if (bits != lastButtons) {
