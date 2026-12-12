@@ -49,6 +49,24 @@ void leaveRoom();
 bool setLanSettings(bool host, int players);
 bool lanSettings(bool &host, int &players);
 
+// Spec II lobby (owner 2026-12-12: "i miss the Online Lobby function from our GT4 Online version"):
+// the Spec II app has the same Lobby page as GT4 Online, backed by a lightweight implementation
+// (lobby_specii.cpp) - no race-conductor probes (Spec II's addresses differ from retail's), so the
+// room listing comes from the status heartbeats alone. Off unless config.txt PS2_RESULTS_SERVER is
+// set (the Quest app defaults it on for the Spec II build). createRoom()/joinRoom() switch the relay
+// group (a room is its own group, so only its players meet in Multi-LAN Race); the heartbeat lists
+// the room on the results server (api/rooms) every 10 s while in one.
+namespace lobby_specii {
+void install();  // idempotent; reads PS2_RESULTS_SERVER / PS2_NET_NAME, starts the heartbeat thread
+bool active();
+}
+
+// Ping to the results server in ms (-1 = not measured yet), median of the last 5 samples. The retail
+// stack (gt4_results.cpp) and the Spec II lobby (lobby_specii.cpp) both provide these; online_panel.cpp
+// uses them for the lobby's ping column.
+void notePing(int ms);
+int pingMs();
+
 // Drives GT4's menus to the Multi-LAN lobby on its own (from GT Mode's map or Home, the title
 // screen or the Arcade menu): sets Host/players, then presses the buttons screen by screen,
 // checking which screen is open before every step. createRoom()/joinRoom() start it; the status

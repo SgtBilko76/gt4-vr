@@ -82,6 +82,15 @@ bool g_in_renderer = false;  // between the renderer's camera setup and its retu
 int g_skip_pass = 1;
 std::uint64_t g_skipped = 0;
 
+// Cockpit-view detection (owner 2026-12-12: full VR only when the game camera sits at the driver's
+// seat - the other views keep the cheaper curved-screen mode). The camera's eye point in the car's
+// space is p = -R^T t of the modelview matrix (after_modelview computes it for PS2_GT4_CAM_LOG=3);
+// the cockpit camera is the one closest to the origin among the driving views. Calibration: drive
+// each view once with PS2_GT4_CAM_LOG=3 and read the printed positions; PS2_GT4_COCKPIT_MAX=r
+// overrides the radius (default 1.5 m).
+std::atomic<bool> g_scene_cockpit{false};
+float g_cockpit_max = 1.5f;
+
 // Eye space of GT4's view (OpenGL-like: x right, y up, z back), the same axes as OpenXR. The sign
 // per axis is set by PS2_GT4_CAM_SIGNS ("+++" default) until verified in the headset.
 float g_sx = 1.0f, g_sy = 1.0f, g_sz = 1.0f;
@@ -249,18 +258,28 @@ void after_modelview(ps2::Cpu &c)
     if (g_log >= 2 && g_builds % 300 == 1)
         dump("V", c);
     // PS2_GT4_CAM_LOG=3: the camera's world position every 30 builds (units calibration by speed).
-    if (g_log == 3 && g_builds % 30 == 1)
+    // Cockpit detection (owner 2026-12-12): the same position decides whether the driving camera
+    // sits at the driver's seat - full VR only there (g_scene_cockpit -> SceneState.cockpit).
+    if ((g_log == 3 || g_scene_driver.load(std::memory_order_relaxed)) && g_builds % 30 == 1)
     {
-        const float *c0 = c.vu0.vf[28].f, *c1 = c.vu0.vf[29].f, *c2 = c.vu0.vf[30].f, *t = c.vu0.vf[31].f;
+        const float *t = c.vu0.vf[31].f;
         // V = [R | t] column-major: position = -R^T t, R rows = (c0[i], c1[i], c2[i]).
-        (void)c0; (void)c1; (void)c2;
         float p[3]; // p_j = -sum_i R_ij t_i (R orthonormal), R_ij = column j, row i
         for (int j = 0; j < 3; ++j)
         {
             const float *col = c.vu0.vf[28 + j].f;
             p[j] = -(col[0] * t[0] + col[1] * t[1] + col[2] * t[2]);
         }
-        std::fprintf(stderr, "[gt4cam] pos f%llu %.3f %.3f %.3f\n", static_cast<unsigned long long>(ps2::frame_count()), p[0], p[1], p[2]);
+        if (g_log == 3)
+            std::fprintf(stderr, "[gt4cam] pos f%llu %.3f %.3f %.3f\n",
+                         static_cast<unsigned long long>(ps2::frame_count()), p[0], p[1], p[2]);
+        // The cockpit camera is the driving view closest to the car's origin; the others (hood,
+        // chase, bumper) sit further out. Only while the player drives (driver_camera).
+        if (g_scene_driver.load(std::memory_order_relaxed))
+        {
+            const float d = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            g_scene_cockpit.store(d <= g_cockpit_max, std::memory_order_relaxed);
+        }
     }
     if (g_pass == 2)
     {
@@ -408,6 +427,7 @@ SceneState sceneState()
     s.showcase = g_scene_showcase.load(std::memory_order_relaxed);
     s.windowed = g_scene_windowed.load(std::memory_order_relaxed);
     s.driver_camera = g_scene_driver.load(std::memory_order_relaxed);
+    s.cockpit = g_scene_cockpit.load(std::memory_order_relaxed);
     return s;
 }
 
@@ -429,6 +449,11 @@ void install(HeadSource head, FrameSink frame, bool retail)
     if (!g_head && (std::getenv("PS2_GT4_TEST_YAW") || std::getenv("PS2_GT4_TEST_PITCH") || std::getenv("PS2_GT4_TEST_TAN")))
         g_head = test_head;
     g_frame = frame;
+    if (const char *e = std::getenv("PS2_GT4_COCKPIT_MAX"); e && e[0] != '\0')
+    {
+        g_cockpit_max = std::strtof(e, nullptr);
+        std::fprintf(stderr, "[gt4cam] cockpit view radius %.2f m (PS2_GT4_COCKPIT_MAX)\n", g_cockpit_max);
+    }
     const std::uint32_t at_projection = retail ? kRetailAfterProjection : kAfterProjection;
     const std::uint32_t at_modelview = retail ? kRetailAfterModelview : kAfterModelview;
     ps2::set_probe_hook(at_projection, after_projection);

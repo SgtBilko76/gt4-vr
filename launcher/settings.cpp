@@ -244,6 +244,7 @@ Launch build_launch(const Settings &s, const std::string &base_dir) {
     // Spec II players apart from retail GT4 players on the same relay.
     const std::string mac = "00:04:1f:" + s.net_id.substr(0, 2) + ":" + s.net_id.substr(2, 2) + ":" + s.net_id.substr(4, 2);
     e["PS2_GT4_SPEC2LAN"] = s.online ? "1" : "";
+    e["PS2_GT4_NETFIX"] = s.online ? "1" : "";  // Spec II 1.10 script bug: Multi-LAN hangs without it
     e["PS2_NET_SERVER"] = s.online ? s.server : "";
     e["PS2_NET_PRODUCT"] = s.online ? "SPEC2V110" : "";
     e["PS2_NET_GROUP"] = s.online ? s.room : "";

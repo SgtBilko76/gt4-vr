@@ -20,6 +20,13 @@
 #include "online_panel.h"
 #include "ps2/net.hpp"
 
+#ifndef GT4VR_ONLINE
+#define GT4VR_ONLINE 0
+#endif
+#ifndef GT4VR_LOBBY
+#define GT4VR_LOBBY 0
+#endif
+
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <android/log.h>
@@ -354,10 +361,14 @@ public:
         m_panelA = in.a;
         if (gt4::panel::isOpen())
         {
-            const int dx = (m_right && !m_panelDir[3]) - (m_left && !m_panelDir[2]);
-            const int dy = (m_down && !m_panelDir[1]) - (m_up && !m_panelDir[0]);
-            if (dx || dy)
-                gt4::panel::input(dx, dy);
+            // Held-stick scrolling (owner 2026-12-12 "i cannot scroll there"): the raw held
+            // directions go to the panel every frame; online_panel.cpp's input() turns them into
+            // steps with a held repeat, so pushing the stick and holding it scrolls the list.
+            const int dx = m_right ? 1 : 0, dy = m_down ? 1 : 0;
+            const int up_dn = m_up ? -1 : 0;
+            const int d_y = dy + up_dn;
+            if (dx || d_y)
+                gt4::panel::input(dx, d_y);
             const int page = (grip_r && !m_panelGrip[1]) - (grip_l && !m_panelGrip[0]);
             if (page)
                 gt4::panel::nextPage(page);
@@ -986,9 +997,9 @@ private:
         }
         // Online lobby on Multi-LAN Race (owner 2026-11-05): GT4 asks for an address (DHCP) when
         // Arcade -> Multi-LAN Race connects, so the first request after a minute without one opens
-        // the lobby on its Races tab (create / join a race there while the game waits). GT4 Online
-        // only: Spec II's VR menu has no lobby.
-        if (GT4VR_ONLINE && gt4::panel::available())
+        // the lobby on its Races tab (create / join a race there while the game waits). GT4 Online and,
+        // since 2026-12-12 (owner), the Spec II app too (GT4VR_LOBBY).
+        if ((GT4VR_ONLINE || GT4VR_LOBBY) && gt4::panel::available())
         {
             const uint64_t dhcp = ps2::net::dhcp_requests();
             if (dhcp != m_dhcp_seen)
@@ -1068,15 +1079,29 @@ private:
             ++m_race_idle;
         const bool driving = m_race_idle < 3 && scene_now.mode == 0 && !scene_now.windowed && scene_now.driver_camera;
         g_racing.store(driving, std::memory_order_relaxed);
+        // Owner 2026-12-12: full VR (stereo + head tracking) only while the game camera is at the
+        // cockpit view - the other views (hood / chase) keep the cheaper curved-screen mode, which
+        // is what makes full VR affordable. The game's own view switch (in-race button) drives it;
+        // debug.gt4vr.cockpit=0/1 overrides live (0 = any driving view counts, the old behaviour).
+        const bool cockpit_ok = ReadFloatProperty("debug.gt4vr.cockpit", 1.0f) != 0.0f;
+        const bool vr_wanted = driving && (!cockpit_ok || scene_now.cockpit);
+        if (vr_wanted != m_vr_wanted)
+        {
+            m_vr_wanted = vr_wanted;
+            // Only follow the game's camera when the owner's automatic switch is on (default); the
+            // two-stick-click combo still overrides it at any time.
+            if (ReadFloatProperty("debug.gt4vr.autovr", 1.0f) != 0.0f && gt4::quest::curvedView() == vr_wanted)
+            {
+                gt4::quest::setCurvedView(!vr_wanted);
+                XR_LOG("VR view: %s (game camera %s)", vr_wanted ? "full VR on" : "curved screen on",
+                       scene_now.cockpit ? "cockpit" : "not cockpit");
+            }
+        }
         m_immersive_enabled = ReadFloatProperty("debug.gt4vr.immersive", 1.0f) != 0.0f && !gt4::quest::curvedView() &&
                               (driving || ReadFloatProperty("debug.gt4vr.vrreplay", 0.0f) != 0.0f);
         if (driving != m_vr_driving)
         {
             m_vr_driving = driving;
-            // Race over (finish line, replay, back to the menus): back to the curved screen, so the
-            // next race starts there too and he switches to VR himself.
-            if (!driving && !gt4::quest::curvedView())
-                gt4::quest::setCurvedView(true);
             XR_LOG("VR view: %s", driving ? "racing - VR can be switched on" : "not racing - curved screen");
         }
         const float hz = ReadFloatProperty("debug.gt4vr.hz", 0.0f);
@@ -2298,6 +2323,7 @@ private:
     bool m_lag_auto = true;
     bool m_immersive_enabled = true;
     bool m_vr_driving = false;
+    bool m_vr_wanted = false;          // full VR wanted by the game camera (cockpit auto-switch)
     std::uint64_t m_race_builds = 0; // gt4::camera::sceneBuilds() at the last racing check
     int m_race_idle = 1000;          // checks (~0.4 s each) without a race camera build
     float m_wanted_hz = 0.0f;

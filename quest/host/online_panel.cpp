@@ -104,6 +104,11 @@ std::condition_variable g_wake;
 Data g_data;
 std::atomic<bool> g_open{false}, g_available{false}, g_dirty{true}, g_refresh{false};
 ContextFn g_context = nullptr;
+// Owner 2026-12-12 ("i cannot scroll there"): menu navigation was edge-triggered - one row per
+// stick flick, and the Quest stick needs 60 % travel per step, so long lists felt dead. Held sticks
+// now repeat (quest_xr.cpp feeds input() while a direction is held); these gate the repeat rate.
+std::chrono::steady_clock::time_point g_last_repeat{};
+constexpr std::chrono::milliseconds kRepeatInitial{400}, kRepeatFast{120};
 // Pages: the lobby browser (GT4 Online only; owner 2026-11-10: no leaderboard / live list / track
 // records, only the open races and how to connect) and the settings (screen, controller).
 enum Page { kLobby, kSettings };
@@ -587,17 +592,37 @@ void change_setting(int dx) {
 
 void input(int dx, int dy) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    if (g_page == kSettings) {
-        if (dy) {
-            g_set_sel = std::clamp(g_set_sel + dy, 0, kSettingRows - 1);
-            g_dirty = true;
+    // Held-stick repeat: the first step is immediate, further steps while the stick stays held
+    // speed up from 400 ms to 120 ms per row. A direction change (or release + re-press) resets
+    // the rate, so flicking still steps one row at a time.
+    static int last_dy = 0, last_dx = 0;
+    static std::chrono::steady_clock::time_point held_since{};
+    const auto now = std::chrono::steady_clock::now();
+    const bool dy_same = dy != 0 && dy == last_dy;
+    if (!dy_same)
+        held_since = now;
+    last_dy = dy;
+    last_dx = dx;
+    if (dy != 0)
+    {
+        const bool repeat = dy_same && now - held_since > kRepeatInitial;
+        const int steps = repeat ? (now - held_since > kRepeatInitial + kRepeatFast * 4 ? 2 : 1) : 1;
+        for (int i = 0; i < steps; ++i)
+        {
+            if (g_page == kSettings)
+                g_set_sel = std::clamp(g_set_sel + dy, 0, kSettingRows - 1);
+            else
+                g_sel = std::max(0, g_sel + dy);
         }
-        if (dx) change_setting(dx);
-        return;
-    }
-    if (dy) {
-        g_sel = std::max(0, g_sel + dy);
+        if (repeat)
+            held_since = now - kRepeatInitial;  // keep accelerating while held
         g_dirty = true;
+    }
+    if (dx)
+    {
+        if (g_page == kSettings)
+            change_setting(dx);
+        return;
     }
 }
 

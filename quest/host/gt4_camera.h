@@ -39,6 +39,10 @@ struct SceneState {
     // The race camera manager's active camera is a driving camera (CameraSys::CameraOnBoard or
     // CameraVariable): the player drives. Intro flyovers, finish cameras and replays use others.
     bool driver_camera = false;
+    // The driving camera sits at the driver's seat (cockpit view): the camera's eye point in the
+    // car's space is within kCockpitRadius of the origin. Owner 2026-12-12: full VR only in the
+    // cockpit view - the other views (hood / chase) keep the cheaper curved-screen mode.
+    bool cockpit = false;
 };
 SceneState sceneState();
 std::uint64_t sceneBuilds();

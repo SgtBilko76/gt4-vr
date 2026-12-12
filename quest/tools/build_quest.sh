@@ -21,7 +21,7 @@ GAME=${GAME:-gt4vr}
 # variant <game>: compile flags, native library name and build dir of one game version.
 variant() {
   case "$1" in
-  gt4)  VARIANT=(-DGT4VR_ONLINE=OFF -DGT4VR_LIB_NAME=gt4vr_specii); LIBNAME=gt4vr_specii; SRC=gt4 ;;
+  gt4)  VARIANT=(-DGT4VR_ONLINE=OFF -DGT4VR_LOBBY=ON -DGT4VR_LIB_NAME=gt4vr_specii); LIBNAME=gt4vr_specii; SRC=gt4 ;;
   # Retail USA v2.00 (owner 2026-11-05: online through his relay: lobby panel, leaderboard reports, ad hoc
   # Multi-LAN Race; 3D; no HD texture pack). The user's own ISO in /sdcard/GT4HD; the program is read from
   # it and checked (CRC A9D9C0A2), like Spec II.
@@ -32,8 +32,9 @@ variant() {
   # Spec II 1.10 (owner 2026-11-06): the user brings his own patched ISO (any *.iso in /sdcard/GT4SpecII),
   # the app checks the program's CRC. Offline only (no network play options in Spec II).
   gt4s) VARIANT=(-DGT4VR_DATA_DIR=/sdcard/GT4SpecII -DGT4VR_OLD_DATA_DIR= -DGT4VR_TITLE="GT4 Spec II VR"
-                 -DGT4VR_NET_PRODUCT=SPEC2V110 -DGT4VR_CAMERA_HOOKS=ON -DGT4VR_ONLINE=OFF -DGT4VR_RELAY=OFF
-                 -DGT4VR_ELF_CRC=646B2E29 "-DGT4VR_DISC_NAME=Gran Turismo 4 Spec II 1.10" -DGT4VR_LIB_NAME=gt4vr_specii)
+                 -DGT4VR_NET_PRODUCT=SPEC2V110 -DGT4VR_CAMERA_HOOKS=ON -DGT4VR_ONLINE=OFF -DGT4VR_LOBBY=ON
+                 -DGT4VR_RELAY=OFF -DGT4VR_ELF_CRC=646B2E29 "-DGT4VR_DISC_NAME=Gran Turismo 4 Spec II 1.10"
+                 -DGT4VR_LIB_NAME=gt4vr_specii)
         LIBNAME=gt4vr_specii; SRC=gt4s ;;
   *) echo "unknown GAME=$1" >&2; exit 2 ;;
   esac
