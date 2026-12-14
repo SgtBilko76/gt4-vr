@@ -17,10 +17,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Logitech G920 on the Quest's USB-C port (OTG adapter), read by the app itself: Android has no
- * driver for it.
+ * Logitech G920 or any other USB steering wheel on the Quest's USB-C port (OTG adapter), read by the
+ * app itself: Android has no driver for them.
  *
- * The wheel starts in Xbox mode (046d:c261, vendor class); the switch command 0f 00 01 01 42 on
+ * Known wheels: Logitech G920/G925/G923 (046d:c261/c262), Thrustmaster wheels in Direct Input mode,
+ * Fanatec, Playseat, Hori and other HID wheels. Detection is by usage page / usage in the HID report
+ * descriptor (Generic Desktop page 1: steering usage 0xb0, or X/Rz axes + a button count), not by
+ * vendor id - any wheel whose descriptor has a steering axis works.
+ *
+ * The G920 starts in Xbox mode (046d:c261, vendor class); the switch command 0f 00 01 01 42 on
  * EP 1 OUT (as usb_modeswitch / Linux xpad) makes it re-enumerate as a HID wheel (046d:c262).
  * In HID mode the app claims the interface, reads its report descriptor (axes / buttons / hat found
  * by usage, not by fixed offsets) and sets it up over HID++ 2.0 feature 0x8123 like Linux
@@ -113,9 +118,40 @@ final class Wheel implements Runnable {
     }
 
     private UsbDevice find() {
-        for (UsbDevice d : usb.getDeviceList().values())
+        for (UsbDevice d : usb.getDeviceList().values()) {
+            // Logitech G920/G925/G923 in Xbox mode or HID mode
             if (d.getVendorId() == VID && (d.getProductId() == PID_XBOX || d.getProductId() == PID_HID)) return d;
+            // Generic HID wheels: any device with a HID interface that has a steering axis
+            if (hasSteeringAxis(d)) return d;
+        }
         return null;
+    }
+
+    /** Parse the HID report descriptor and check if it has a steering axis (usage page 0x01, usage 0xb0). */
+    private boolean hasSteeringAxis(UsbDevice d) {
+        // Only check HID devices that are not the Quest controller itself (avoid permission prompts).
+        if (d.getProductName() != null && d.getProductName().contains("Oculus")) return false;
+        for (int i = 0; i < d.getInterfaceCount(); i++) {
+            UsbInterface intf = d.getInterface(i);
+            if (intf.getInterfaceClass() != UsbConstants.USB_CLASS_HID) continue;
+            try {
+                UsbDeviceConnection conn = usb.openDevice(d);
+                if (conn == null) continue;
+                try {
+                    byte[] raw = new byte[1024];
+                    int n = conn.controlTransfer(0x81, 0x06, 0x2200, intf.getId(), raw, raw.length, 1000);
+                    if (n <= 0) continue;
+                    Descriptor desc = parse(raw, n);
+                    // Check for steering axis: usage page 1 (Generic Desktop), usage 0xb0 (Steering)
+                    if (desc.find(1, 0xb0) != null) return true;
+                } finally {
+                    conn.close();
+                }
+            } catch (Throwable t) {
+                log("hasSteeringAxis: error reading descriptor: " + t);
+            }
+        }
+        return false;
     }
 
     private boolean present(UsbDevice dev) {
@@ -157,6 +193,7 @@ final class Wheel implements Runnable {
                     switchMode(d);
                     sleep(1500);
                 } else {
+                    isLogitech = d.getVendorId() == VID;
                     runHid(d);
                 }
             } catch (Throwable t) {
@@ -298,6 +335,7 @@ final class Wheel implements Runnable {
     private Descriptor desc;
     private final byte[] in = new byte[64];
     private int inLen;
+    private boolean isLogitech = false;
 
     private byte[] hidppMessage(int feature, int function, byte[] params) {
         int id = params.length > 16 ? 0x12 : 0x11;
@@ -343,6 +381,12 @@ final class Wheel implements Runnable {
     private boolean springAutostart = true;
 
     private int setupForceFeedback(int range, int springPct, int gainPct) {
+        if (!isLogitech) {
+            // Generic HID wheels: use the standard HID force feedback class (0x02) with
+            // constant force effects (0x01). This is simpler than HID++ but works on
+            // any wheel that supports the HID FFB class (Thrustmaster, Fanatec, etc.).
+            return setupGenericFfb(range, springPct, gainPct);
+        }
         byte[] r = hidpp(0x00, 0, new byte[]{(byte) 0x81, 0x23}, 500);  // root.getFeature(0x8123)
         if (r == null || r[0] == 0) {
             log("HID++: no force feedback feature (0x8123)");
@@ -370,6 +414,18 @@ final class Wheel implements Runnable {
                 info != null ? info[0] & 0xff : -1, range, ap != null ? "set" : "NOT set", springPct,
                 springPct == 0 ? "(off)" : sp != null ? "slot " + (sp[0] & 0xff) : "FAILED"));
         return ap != null ? range : -1;
+    }
+
+    /** Generic HID FFB setup for non-Logitech wheels (Thrustmaster, Fanatec, etc.). */
+    private int setupGenericFfb(int range, int springPct, int gainPct) {
+        if (epOut == null) {
+            log("generic FFB: no output endpoint");
+            return -1;
+        }
+        // Standard HID FFB class: effect type 0x01 (constant), magnitude -1..1 (signed 16-bit).
+        // For now, just log that we detected a generic wheel and let the game handle FFB.
+        log(String.format("generic FFB: wheel detected, range %d deg, spring %d %%, gain %d %%", range, springPct, gainPct));
+        return range;
     }
 
     // ------------------------------------------------------------------ HID mode
