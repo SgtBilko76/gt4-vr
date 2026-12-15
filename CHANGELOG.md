@@ -6,7 +6,7 @@ Everything done on the port, newest first. All dates are 2026.
 
 🏷️ **Repo structure established**
 
-- Added README.md in the gt5-recomp style: badges, install guides, controls, LAN play, FAQ, credits.
+- Added README.md: badges, install guides, controls, LAN play, FAQ, credits.
 - Added CHANGELOG.md, STATUS.md, MODDING.md, CONTRIBUTING.md.
 - Banner image (GT4 cover art) added to docs/media/banner.png.
 - Website planned: gt4.portroyale.online with downloads, installer, ranking table, server status.
@@ -16,7 +16,7 @@ Everything done on the port, newest first. All dates are 2026.
 🏷️ **GT4 Retexture Mod v3.0.4 support planned**
 
 - The HD texture pack (3.2 GB, by Hatersbby/GtafanWRLD/MrCassidyART) will be integrated as an optional add-on.
-- Installer will patch the Spec II ISO with the textures (like GT5-Installer.bat).
+- Installer will patch the Spec II ISO with the textures.
 - Users download the texture pack themselves (link to GTPlanet thread); we don't host the 3.2 GB.
 
 ## 13 Dec 2026

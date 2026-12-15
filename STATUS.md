@@ -40,7 +40,7 @@ From a 10-minute session on 15 December 2026:
 ## 🔵 Planned
 
 - Website: gt4.portroyale.online with downloads, installer, ranking table, server status.
-- Installer: patches the Spec II ISO with the HD texture pack (like GT5-Installer.bat).
+- Installer: patches the Spec II ISO with the HD texture pack.
 - Wheel settings page: sensitivity, damping, force feedback strength.
 - HF8 haptic pad (Next Level Racing) integration.
 - Linux PC builds (after Windows).

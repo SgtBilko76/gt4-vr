@@ -79,7 +79,7 @@ Linux builds come later. See [STATUS.md](STATUS.md) for the current state.
 
 ## The launcher
 
-The Windows launcher (SDL2 + Dear ImGui, in the style of the GT5 recompiled mod) has eight pages:
+The Windows launcher (SDL2 + Dear ImGui) has eight pages:
 
 - **Play** — pick your game version and disc image, start the game.
 - **Display** — resolution, vsync, fullscreen.
@@ -261,7 +261,6 @@ Environment variables and config.txt options:
 - **Hatersbby, GtafanWRLD, MrCassidyART** — [GT4 Retexture Mod v3.0](https://www.gtplanet.net/forum/threads/gran-turismo-4-retexture-mod-v3-0-4.408852/)
   (see [MODDING.md](MODDING.md))
 - **TheAdmiester** — the Spec II mod
-- **MormonFTP** — the GT5 recompiled mod, whose launcher style this one follows
 
 <a id="license"></a>
 
