@@ -58,9 +58,6 @@ void register_generated_code();
 #if GT4VR_ONLINE
 #include "gt4_results.h"
 #endif
-#if GT4VR_LOBBY && !GT4VR_ONLINE
-#include "gt4_results.h"
-#endif
 #include <sys/system_properties.h>
 
 namespace
@@ -115,9 +112,6 @@ namespace fs = std::filesystem;
 #endif
 #ifndef GT4VR_RELAY
 #define GT4VR_RELAY 0
-#endif
-#ifndef GT4VR_LOBBY
-#define GT4VR_LOBBY 0
 #endif
 #ifndef GT4VR_ELF_CRC
 #define GT4VR_ELF_CRC ""
@@ -1090,24 +1084,8 @@ bool start_game(const fs::path &files) {
         });
     }
 #else
-    // Spec II: the VR menu (Menu held). GT4VR_LOBBY (owner 2026-12-12): the same Lobby page as GT4
-    // Online - rooms are relay groups, listed by lobby_specii.cpp's heartbeats on the results server.
-    // PS2_RESULTS_SERVER=off (config.txt) turns the lobby back off (Settings page only).
-#if GT4VR_LOBBY
-    {
-        setenv("PS2_RESULTS_SERVER", "217.154.211.69:27314", 0);
-        gt4::results::lobby_specii::install();
-        const char *server = std::getenv("PS2_RESULTS_SERVER");
-        const bool lobby = server && std::strcmp(server, "off") != 0 && gt4::results::lobby_specii::active();
-        gt4::panel::start(lobby ? server : "", panel_font, [] {
-            gt4::panel::Context c;
-            return c;
-        });
-    }
-#else
     // Spec II: the VR menu (Menu held) with the Settings page only.
     gt4::panel::start("", panel_font, nullptr);
-#endif
 #endif
     ps2::gs::bridge::set_field_tags(gt4::quest::takeBuiltKey, gt4::quest::notePresentedKey);
 

@@ -138,13 +138,8 @@ if(PS2_GENERATED)
         # GT4 Online's race rooms / lobby: only in the retail LAN app (GAME=gt4r). The VR menu
         # (online_panel.cpp) and its settings are in both apps; Spec II gets online_off.cpp's stubs.
         option(GT4VR_ONLINE "GT4 Online: race rooms + lobby page of the VR menu" OFF)
-        # Spec II's own lobby (owner 2026-12-12): the same Lobby page as GT4 Online, backed by
-        # lobby_specii.cpp (room = relay group + status heartbeats; no race-conductor probes).
-        option(GT4VR_LOBBY "Spec II lobby page in the VR menu" OFF)
         if(GT4VR_ONLINE)
             set(GT4VR_ONLINE_SOURCES quest/host/gt4_results.cpp quest/host/online_panel.cpp quest/host/gt4_settings.cpp)
-        elseif(GT4VR_LOBBY)
-            set(GT4VR_ONLINE_SOURCES quest/host/lobby_specii.cpp quest/host/online_panel.cpp quest/host/gt4_settings.cpp)
         else()
             set(GT4VR_ONLINE_SOURCES quest/host/online_off.cpp quest/host/online_panel.cpp quest/host/gt4_settings.cpp)
         endif()
@@ -175,7 +170,6 @@ if(PS2_GENERATED)
             GT4VR_OLD_DATA_DIR="${GT4VR_OLD_DATA_DIR}" GT4VR_TITLE="${GT4VR_TITLE}"
             GT4VR_NET_PRODUCT="${GT4VR_NET_PRODUCT}" GT4VR_CAMERA_HOOKS=$<BOOL:${GT4VR_CAMERA_HOOKS}>
             GT4VR_ONLINE=$<BOOL:${GT4VR_ONLINE}> GT4VR_RELAY=$<BOOL:${GT4VR_RELAY}>
-            GT4VR_LOBBY=$<BOOL:${GT4VR_LOBBY}>
             GT4VR_ELF_CRC="${GT4VR_ELF_CRC}" GT4VR_DISC_NAME="${GT4VR_DISC_NAME}")
         return()
     endif()

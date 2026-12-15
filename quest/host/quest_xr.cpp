@@ -23,9 +23,6 @@
 #ifndef GT4VR_ONLINE
 #define GT4VR_ONLINE 0
 #endif
-#ifndef GT4VR_LOBBY
-#define GT4VR_LOBBY 0
-#endif
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -286,9 +283,9 @@ public:
         const bool grip_l = set.swap_grips ? rg : lg, grip_r = set.swap_grips ? lg : rg;
         const auto stickDir = [](bool &state, float value, float sign) {
             const float v = value * sign;
-            if (!state && v > 0.6f)
+            if (!state && v > 0.3f)
                 state = true;
-            else if (state && v < 0.4f)
+            else if (state && v < 0.15f)
                 state = false;
             return state;
         };
@@ -997,9 +994,9 @@ private:
         }
         // Online lobby on Multi-LAN Race (owner 2026-11-05): GT4 asks for an address (DHCP) when
         // Arcade -> Multi-LAN Race connects, so the first request after a minute without one opens
-        // the lobby on its Races tab (create / join a race there while the game waits). GT4 Online and,
-        // since 2026-12-12 (owner), the Spec II app too (GT4VR_LOBBY).
-        if ((GT4VR_ONLINE || GT4VR_LOBBY) && gt4::panel::available())
+        // the lobby on its Races tab (create / join a race there while the game waits). GT4 Online
+        // only: Spec II's VR menu has no lobby.
+        if (GT4VR_ONLINE && gt4::panel::available())
         {
             const uint64_t dhcp = ps2::net::dhcp_requests();
             if (dhcp != m_dhcp_seen)
