@@ -11,4 +11,5 @@ endfunction()
 
 embed(gt4l_font_regular "${REGULAR}" a)
 embed(gt4l_font_bold "${BOLD}" b)
-file(WRITE "${OUT}" "// Generated from the DejaVu fonts (see third_party/fonts/dejavu/LICENSE).\n${a}\n${b}")
+embed(gt4l_banner "${BANNER}" c)
+file(WRITE "${OUT}" "// Generated from the DejaVu fonts (see third_party/fonts/dejavu/LICENSE) and the GT4 cover art.\n${a}\n${b}\n${c}")

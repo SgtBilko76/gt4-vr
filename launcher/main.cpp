@@ -45,6 +45,8 @@ extern const unsigned char gt4l_font_regular[];
 extern const unsigned int gt4l_font_regular_size;
 extern const unsigned char gt4l_font_bold[];
 extern const unsigned int gt4l_font_bold_size;
+extern const unsigned char gt4l_banner[];
+extern const unsigned int gt4l_banner_size;
 
 namespace pf = gt4l::platform;
 using gt4l::Settings;
@@ -74,6 +76,7 @@ constexpr float kWidgetX = 250.0f;
 constexpr float kWidgetW = 300.0f;
 
 ImFont *g_font = nullptr, *g_small = nullptr, *g_bold = nullptr, *g_heading = nullptr, *g_title = nullptr, *g_play = nullptr;
+SDL_Texture *g_banner_tex = nullptr;  // GT4 cover art, loaded from the embedded BMP (see main())
 
 void apply_style() {
     ImGuiStyle &s = ImGui::GetStyle();
@@ -476,6 +479,13 @@ struct App {
         ImDrawList *dl = ImGui::GetWindowDrawList();
         const ImVec2 o = ImGui::GetWindowPos();
         dl->AddRectFilledMultiColor(o, ImVec2(o.x + w, o.y + kHeaderH), rgb(30, 33, 42), rgb(22, 24, 31), rgb(14, 15, 20), rgb(18, 20, 26));
+        // GT4 cover art as the banner background (the texture is the embedded BMP, drawn by the
+        // SDL renderer backend). A dark gradient keeps the title text readable over it.
+        if (g_banner_tex) {
+            dl->AddImage((ImTextureID)(intptr_t)g_banner_tex, o, ImVec2(o.x + w, o.y + kHeaderH), ImVec2(0, 0), ImVec2(1, 1));
+            dl->AddRectFilledMultiColor(o, ImVec2(o.x + w, o.y + kHeaderH),
+                                        rgb(8, 9, 13, 150), rgb(8, 9, 13, 60), rgb(8, 9, 13, 190), rgb(8, 9, 13, 120));
+        }
         // Diagonal racing stripes at the right, like the GT5 launcher's banner.
         const float x0 = o.x + w - 420.0f, y0 = o.y, y1 = o.y + kHeaderH;
         const struct { float dx, width; ImU32 col; } stripes[] = {
@@ -486,7 +496,13 @@ struct App {
         }
         dl->AddRectFilled(ImVec2(o.x, y1 - 3), ImVec2(o.x + w, y1), kRed);
         dl->AddText(g_title, g_title->FontSize, ImVec2(o.x + 36, o.y + 42), rgb(245, 246, 248), "GRAN TURISMO 4");
-        dl->AddText(g_font, g_font->FontSize * 1.1f, ImVec2(o.x + 38, o.y + 88), rgb(190, 194, 202), "Spec II  \xC2\xB7  PC & VR");
+        // Subtitle on a dark plate so it stays readable over the cover art's bright areas.
+        {
+            const ImVec2 t = ImVec2(o.x + 34, o.y + 84);
+            const ImVec2 b = ImVec2(t.x + 190, t.y + 26);
+            dl->AddRectFilled(t, b, rgb(0, 0, 0, 170));
+            dl->AddText(g_font, g_font->FontSize * 1.1f, ImVec2(o.x + 38, o.y + 88), rgb(255, 255, 255), "Spec II  \xC2\xB7  PC & VR");
+        }
         const std::string ver = "Version: v" GT4L_VERSION;
         const ImVec2 vs = g_font->CalcTextSizeA(g_font->FontSize, FLT_MAX, 0, ver.c_str());
         dl->AddText(g_font, g_font->FontSize, ImVec2(o.x + w - vs.x - 36, o.y + 24), rgb(190, 194, 202), ver.c_str());
@@ -1112,6 +1128,16 @@ int main(int argc, char **argv) {
     if (!renderer) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
+    }
+    // Banner texture from the embedded BMP (GT4 cover art): load it into an SDL texture so the
+    // ImGui SDL renderer backend can draw it as the header background.
+    {
+        SDL_RWops *rw = SDL_RWFromConstMem(gt4l_banner, static_cast<int>(gt4l_banner_size));
+        SDL_Surface *surf = rw ? SDL_LoadBMP_RW(rw, 1) : nullptr;
+        if (surf) {
+            g_banner_tex = SDL_CreateTextureFromSurface(renderer, surf);
+            SDL_FreeSurface(surf);
+        }
     }
 
     IMGUI_CHECKVERSION();

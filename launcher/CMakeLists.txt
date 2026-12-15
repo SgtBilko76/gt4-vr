@@ -26,8 +26,9 @@ set(FONT_CPP "${CMAKE_CURRENT_BINARY_DIR}/fonts.cpp")
 add_custom_command(
     OUTPUT "${FONT_CPP}"
     COMMAND "${CMAKE_COMMAND}" -DOUT=${FONT_CPP} -DREGULAR=${FONT_DIR}/DejaVuSans.ttf -DBOLD=${FONT_DIR}/DejaVuSans-Bold.ttf
+            -DBANNER=${CMAKE_CURRENT_SOURCE_DIR}/banner.bmp
             -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_fonts.cmake"
-    DEPENDS "${FONT_DIR}/DejaVuSans.ttf" "${FONT_DIR}/DejaVuSans-Bold.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/embed_fonts.cmake"
+    DEPENDS "${FONT_DIR}/DejaVuSans.ttf" "${FONT_DIR}/DejaVuSans-Bold.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/banner.bmp" "${CMAKE_CURRENT_SOURCE_DIR}/embed_fonts.cmake"
     VERBATIM)
 
 add_executable(GT4Launcher WIN32
