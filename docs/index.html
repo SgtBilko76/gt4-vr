@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GT4 VR — Gran Turismo 4 for PC &amp; VR</title>
+<meta name="description" content="Unofficial PC and VR port of Gran Turismo 4 (PS2). Static recompilation for Windows, Meta Quest 3 and Pico 4. Wheel and haptic support included.">
+<link rel="icon" type="image/jpeg" href="media/banner.jpg">
+<meta property="og:title" content="GT4 VR">
+<meta property="og:description" content="Gran Turismo 4 for PC and VR — static recompilation. Windows, Meta Quest 3, Pico 4.">
+<meta property="og:image" content="media/banner.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #14171f;
+    --panel2: #1a1e28;
+    --line: #262b38;
+    --text: #e8eaf0;
+    --muted: #9aa3b5;
+    --red: #c62828;
+    --red-hot: #e53935;
+    --gold: #d4a94e;
+    --blue: #4a7dff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Open Sans', sans-serif;
+    line-height: 1.6;
+  }
+  .hero {
+    position: relative;
+    min-height: 420px;
+    display: flex;
+    align-items: flex-end;
+    background:
+      linear-gradient(180deg, rgba(11,13,18,0.25) 0%, rgba(11,13,18,0.85) 70%, var(--bg) 100%),
+      url('media/banner.jpg') center 30% / cover no-repeat;
+    border-bottom: 3px solid var(--red);
+  }
+  .hero-inner { max-width: 1100px; margin: 0 auto; padding: 48px 24px; width: 100%; }
+  h1 {
+    font-family: 'Alfa Slab One', serif;
+    font-size: clamp(2.2rem, 6vw, 4rem);
+    letter-spacing: 1px;
+    text-shadow: 0 2px 12px rgba(0,0,0,0.9);
+  }
+  h1 .vr { color: var(--red-hot); }
+  .tagline { color: var(--muted); font-size: 1.1rem; max-width: 640px; margin-top: 8px; text-shadow: 0 1px 8px rgba(0,0,0,0.9); }
+  .badges { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .badges img { height: 28px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 24px 64px; }
+  section { margin-bottom: 48px; }
+  h2 {
+    font-family: 'Alfa Slab One', serif;
+    font-size: 1.6rem;
+    margin-bottom: 16px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--line);
+  }
+  h2 .accent { color: var(--red-hot); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 20px;
+  }
+  .card h3 { font-size: 1.1rem; margin-bottom: 8px; color: var(--gold); }
+  .card p { color: var(--muted); font-size: 0.95rem; }
+  .btn {
+    display: inline-block;
+    background: var(--red);
+    color: #fff;
+    font-weight: 700;
+    padding: 12px 24px;
+    border-radius: 8px;
+    text-decoration: none;
+    margin: 8px 8px 0 0;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: var(--red-hot); }
+  .btn.secondary { background: var(--panel2); border: 1px solid var(--line); }
+  .btn.secondary:hover { border-color: var(--red); }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; }
+  th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+  th { background: var(--panel2); color: var(--gold); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; }
+  td { color: var(--muted); }
+  td.pos { color: var(--text); font-weight: 700; }
+  .status-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  .status-dot.online { background: #43a047; box-shadow: 0 0 8px #43a047; }
+  .status-dot.offline { background: #e53935; }
+  .status-dot.unknown { background: #616161; }
+  code { background: var(--panel2); padding: 2px 6px; border-radius: 4px; font-size: 0.9em; color: var(--gold); }
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 24px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  footer a { color: var(--blue); text-decoration: none; }
+  .note { background: var(--panel2); border-left: 3px solid var(--gold); padding: 12px 16px; border-radius: 0 8px 8px 0; color: var(--muted); font-size: 0.95rem; margin-top: 12px; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="hero-inner">
+    <h1>GRAN TURISMO 4 <span class="vr">VR</span></h1>
+    <p class="tagline">An unofficial PC and VR port of Gran Turismo 4, made by static recompilation. Race on Windows, Meta Quest 3 or Pico 4 — with your own disc image.</p>
+    <div class="badges">
+      <a href="https://github.com/SgtBilko76/gt4-vr/releases"><img src="https://img.shields.io/github/v/release/SgtBilko76/gt4-vr?style=for-the-badge&color=34C759&label=version" alt="Version"></a>
+      <img src="https://img.shields.io/badge/Windows_x64-Direct3D_12_/_Vulkan-5CC8FF?style=for-the-badge" alt="Windows">
+      <img src="https://img.shields.io/badge/Quest_3-Standalone-5CC8FF?style=for-the-badge" alt="Quest 3">
+      <img src="https://img.shields.io/badge/Pico_4-Standalone-5CC8FF?style=for-the-badge" alt="Pico 4">
+      <img src="https://img.shields.io/badge/license-MIT-E8312F?style=for-the-badge" alt="License">
+    </div>
+  </div>
+</div>
+
+<main>
+
+<section id="download">
+  <h2>⬇ Download</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Windows PC</h3>
+      <p>Native x64 build with Direct3D 12 / Vulkan renderer. Wheel support (Logitech G29/G920/G923, Thrustmaster, Fanatec), force feedback and Next Level Racing HF8 haptic pad.</p>
+      <p style="margin-top:12px">
+        <a class="btn" id="win-download" href="https://github.com/SgtBilko76/gt4-vr/releases/latest">Latest release</a>
+      </p>
+    </div>
+    <div class="card">
+      <h3>Meta Quest 3 / Pico 4</h3>
+      <p>Standalone VR builds: Spec II mod version and classic Online version. Install via SideQuest or ADB.</p>
+      <p style="margin-top:12px">
+        <a class="btn" href="https://github.com/SgtBilko76/gt4-vr/releases/latest">Latest APKs</a>
+      </p>
+    </div>
+    <div class="card">
+      <h3>Linux PC</h3>
+      <p>Native Linux build with Vulkan renderer — coming later. The Windows version comes first.</p>
+      <p style="margin-top:12px">
+        <a class="btn secondary" href="STATUS.md">Status page</a>
+      </p>
+    </div>
+  </div>
+  <div class="note">You need your own copy of Gran Turismo 4. No game data is distributed here — the port reads the game from your own disc image.</div>
+</section>
+
+<section id="install">
+  <h2>🛠 Install</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Windows</h3>
+      <p>1. Download the latest zip from <a href="https://github.com/SgtBilko76/gt4-vr/releases">Releases</a>.<br>
+      2. Unzip somewhere writable.<br>
+      3. Copy your GT4 disc image (<code>.iso</code>) into the folder.<br>
+      4. Start <code>GT4Launcher.exe</code>.</p>
+    </div>
+    <div class="card">
+      <h3>Quest / Pico</h3>
+      <p>1. Enable developer mode.<br>
+      2. Install the APK (SideQuest or <code>adb install -r</code>).<br>
+      3. Copy your disc image to <code>/sdcard/GT4SpecII</code> or <code>/sdcard/GT4HD</code>.<br>
+      4. Launch from <em>Library → Unknown Sources</em>.</p>
+    </div>
+    <div class="card">
+      <h3>Wheel &amp; Haptics</h3>
+      <p>Any USB wheel with a steering axis is detected (Logitech, Thrustmaster, Fanatec). Logitech wheels get full force feedback. The Next Level Racing HF8 haptic pad is supported in the launcher's Vibration page.</p>
+    </div>
+  </div>
+</section>
+
+<section id="ranking">
+  <h2>🏆 Ranking</h2>
+  <p style="color:var(--muted);margin-bottom:12px">Times from the online races. Submit yours via the <a href="https://github.com/SgtBilko76/gt4-vr/issues/new">forum</a> or Discord.</p>
+  <table id="ranking-table">
+    <thead><tr><th>#</th><th>Driver</th><th>Track</th><th>Car</th><th>Time</th><th>Platform</th></tr></thead>
+    <tbody>
+      <tr><td colspan="6" style="text-align:center;color:var(--muted)">No times submitted yet — be the first!</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="server">
+  <h2>🌐 Server Status</h2>
+  <div class="card">
+    <p><span class="status-dot unknown" id="server-dot"></span><span id="server-status">Checking relay server…</span></p>
+    <p style="margin-top:8px">Multi-LAN relay: <code>217.154.211.69</code> · Product: <code>SPEC2V110</code></p>
+    <p style="margin-top:8px;color:var(--muted);font-size:0.9rem">Set the server and your group in the launcher's Online page. Players in the same group race together.</p>
+  </div>
+</section>
+
+<section id="about">
+  <h2>📖 About</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>What is this?</h3>
+      <p>An unofficial port of Gran Turismo 4 (PS2) by static recompilation: the Emotion Engine machine code is translated to C++ and compiled natively. Built on <a href="https://github.com/snuri00/ps2-web-recomp">ps2-web-recomp</a> by snuri00 (MIT).</p>
+    </div>
+    <div class="card">
+      <h3>HD Textures</h3>
+      <p>The community <a href="https://www.gtplanet.net/forum/threads/gran-turismo-4-retexture-mod-v3-0-4.408852/">GT4 Retexture Mod v3.0</a> (3.2 GB, by Hatersbby, GtafanWRLD, MrCassidyART) will be supported as an optional add-on. See <a href="MODDING.md">Modding</a>.</p>
+    </div>
+    <div class="card">
+      <h3>Community</h3>
+      <p>Questions, bug reports, race nights: join the <a href="https://discord.gg/yjPzAPBn6z">Discord</a>. Source and issues on <a href="https://github.com/SgtBilko76/gt4-vr">GitHub</a>.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  GT4 VR is an unofficial fan project. Gran Turismo 4 is a trademark of Sony Interactive Entertainment / Polyphony Digital. No game data is distributed.
+  <br><br>
+  <a href="https://portroyale.online">portroyale.online</a> · <a href="https://github.com/SgtBilko76/gt4-vr">GitHub</a> · <a href="https://discord.gg/yjPzAPBn6z">Discord</a> · <a href="https://ko-fi.com/sgtbilko76">Ko-fi</a>
+</footer>
+
+<script>
+// Live server status check (tries to reach the relay; browsers can't do raw TCP,
+// so we show a best-effort indicator based on a fetch probe endpoint if available)
+(function () {
+  const dot = document.getElementById('server-dot');
+  const txt = document.getElementById('server-status');
+  // Static fallback: the relay is listed in the launcher; real-time status would need a probe endpoint.
+  dot.className = 'status-dot unknown';
+  txt.textContent = 'Relay server configured in the launcher (Online page). Live status probe coming with the relay build.';
+})();
+</script>
+
+</body>
+</html>
