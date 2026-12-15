@@ -176,10 +176,14 @@ void poll_port(int port) {
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
         for (const KeyBinding &b : kKeys)
             if (keys[b.key]) pressed |= b.button;
-        if (keys[SDL_SCANCODE_LEFT]) lx = 0x00;
-        if (keys[SDL_SCANCODE_RIGHT]) lx = 0xFF;
-        if (keys[SDL_SCANCODE_UP]) ly = 0x00;
-        if (keys[SDL_SCANCODE_DOWN]) ly = 0xFF;
+        if (keys[SDL_SCANCODE_J]) lx = 0x00;
+        if (keys[SDL_SCANCODE_L]) lx = 0xFF;
+        if (keys[SDL_SCANCODE_I]) ly = 0x00;
+        if (keys[SDL_SCANCODE_K]) ly = 0xFF;
+        if (keys[SDL_SCANCODE_4] || keys[SDL_SCANCODE_KP_4]) rx = 0x00;
+        if (keys[SDL_SCANCODE_6] || keys[SDL_SCANCODE_KP_6]) rx = 0xFF;
+        if (keys[SDL_SCANCODE_8] || keys[SDL_SCANCODE_KP_8]) ry = 0x00;
+        if (keys[SDL_SCANCODE_5] || keys[SDL_SCANCODE_KP_5]) ry = 0xFF;
     }
     if (pad) {
         for (const PadBinding &b : kPadButtons)
@@ -194,8 +198,8 @@ void poll_port(int port) {
         trigger(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, kR2, r2);
         if (lx == 0x80) lx = axis(pad, SDL_CONTROLLER_AXIS_LEFTX);
         if (ly == 0x80) ly = axis(pad, SDL_CONTROLLER_AXIS_LEFTY);
-        rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
-        ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
+        if (rx == 0x80) rx = axis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
+        if (ry == 0x80) ry = axis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
     }
     rumble(port);
     static std::uint64_t last[2] = {~0ull, ~0ull};

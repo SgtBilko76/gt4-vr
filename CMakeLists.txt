@@ -21,6 +21,15 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
         recomp/snr2.cpp)
     target_compile_options(eerecomp PRIVATE -Wall -Wextra)
 
+    add_executable(eetemplates recomp/templates.cpp)
+    target_compile_options(eetemplates PRIVATE -Wall -Wextra)
+
+    find_package(ZLIB)
+    if(ZLIB_FOUND)
+        add_executable(mgs_stages recomp/mgs_stages.cpp)
+        target_link_libraries(mgs_stages PRIVATE ZLIB::ZLIB)
+    endif()
+
     add_executable(vujit_dump recomp/vujit_dump.cpp runtime/src/vu_jit.cpp)
     target_include_directories(vujit_dump PRIVATE runtime/include runtime/src)
     add_executable(vurecomp recomp/vurecomp.cpp)
@@ -32,6 +41,8 @@ add_library(ps2runtime STATIC
     runtime/src/gs/pcsx2_bridge.cpp
     runtime/src/memory.cpp
     runtime/src/dispatch.cpp
+    runtime/src/interp.cpp
+    recomp/r5900.cpp
     runtime/src/system.cpp
     runtime/src/kernel.cpp
     runtime/src/hw.cpp
@@ -62,6 +73,7 @@ add_library(ps2runtime STATIC
     runtime/src/iop/sif.cpp
     runtime/src/iop/cdvdfsv.cpp)
 target_include_directories(ps2runtime PUBLIC runtime/include)
+target_include_directories(ps2runtime PRIVATE recomp)
 target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
 if(WIN32)
     # Windows cross build (cmake/mingw-w64-x86-64-ucrt.cmake): the portable
@@ -101,12 +113,30 @@ if(NOT ANDROID AND NOT WIN32 AND (EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libw
     endif()
 endif()
 
+option(PS2_BUILD_TESTS "Build native synthetic runtime tests (no game data required)" OFF)
+if(PS2_BUILD_TESTS AND NOT EMSCRIPTEN)
+    enable_testing()
+    foreach(name IN ITEMS sif_scratchpad kernel_exit_delete_thread gt3_initialization gt3_state vu_clip_flag)
+        add_executable(${name}_test tests/${name}_test.cpp)
+        target_include_directories(${name}_test PRIVATE runtime/src)
+        target_link_libraries(${name}_test PRIVATE ps2runtime)
+        add_test(NAME ${name} COMMAND ${name}_test)
+    endforeach()
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME gt3_core COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/gt3_core_test.py")
+    endif()
+endif()
+
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
     add_library(ps2game STATIC ${PS2_UNITS})
     target_include_directories(ps2game PRIVATE "${PS2_GENERATED}")
     target_link_libraries(ps2game PUBLIC ps2runtime)
     target_compile_options(ps2game PRIVATE -Wno-unused-label -Wno-unused-variable)
+    set(PS2_GAME_FLAGS "" CACHE STRING "Extra compiler flags for the translated game code, e.g. -O1 for a faster build")
+    separate_arguments(PS2_GAME_FLAGS_LIST NATIVE_COMMAND "${PS2_GAME_FLAGS}")
+    target_compile_options(ps2game PRIVATE ${PS2_GAME_FLAGS_LIST})
 
     if(EMSCRIPTEN)
         set(PS2_WEB_ELF "" CACHE FILEPATH "Game executable preloaded as /game/core.elf")

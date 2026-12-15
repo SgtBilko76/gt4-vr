@@ -20,18 +20,25 @@ options:
   --rounds N         exploring runs at most (default 8)
   --no-explore       translate and build without running the game
   --native-only      skip the browser build and the Emscripten SDK it needs
+  --quick            compile the native runner's game code with -O1: it builds
+                     in about two thirds of the time and runs about a sixth
+                     slower, for work on a port rather than for playing
   --pnach FILE       apply a PCSX2 patch file, repeatable; patches that land in
                      the executable are translated with it, the rest are
                      written into memory at boot or every frame
   --pnach-section S  also apply the patches under [S] in those files, the way
                      enabling them in PCSX2 does; lines outside any section
                      always apply
+  --state FILE       start the exploring runs from this machine snapshot (a
+                     state file, .gz is fine) instead of from boot, with the
+                     memory card <name>.ps2 beside it if there is one; --frames
+                     and --press frames count on from the snapshot's frame
 EOF
 }
 
 [ $# -ge 2 ] || { usage; exit 2; }
 name="$1"; source_path="$2"; shift 2
-frames=3600; rounds=8; explore=1; web=1; presses=(); pnach=()
+frames=3600; rounds=8; explore=1; web=1; presses=(); pnach=(); state=""; game_flags=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --frames) frames="$2"; shift ;;
@@ -39,8 +46,10 @@ while [ $# -gt 0 ]; do
     --rounds) rounds="$2"; shift ;;
     --no-explore) explore=0 ;;
     --native-only) web=0 ;;
+    --quick) game_flags="-O1" ;;
     --pnach) pnach+=("$(realpath "$2")"); shift ;;
     --pnach-section) pnach=(--section "$2" "${pnach[@]}"); shift ;;
+    --state) state="$(realpath "$2")"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -85,10 +94,13 @@ echo "== [2/6] executable"
 elf="$game/disc/$program"
 if [ -f "$game/core.elf" ]; then
   elf="$game/core.elf"
-elif python3 -I "$here/disc.py" list "$iso" | awk '{print $4}' | grep -qx CORE.GT4; then
-  python3 -I "$here/disc.py" extract "$iso" "$game/disc" CORE.GT4 > /dev/null
-  python3 -I "$here/gt4_core.py" "$game/disc/CORE.GT4" "$game/core.elf" > /dev/null
-  elf="$game/core.elf"
+else
+  core=$(python3 -I "$here/disc.py" list "$iso" | awk '($4 == "CORE.GT3" || $4 == "CORE.GT4") && !core { core = $4 } END { if (core) print core }')
+  if [ -n "$core" ]; then
+    python3 -I "$here/disc.py" extract "$iso" "$game/disc" "$core" > /dev/null
+    python3 -I "$here/gt4_core.py" "$game/disc/$core" "$game/core.elf" > /dev/null
+    elf="$game/core.elf"
+  fi
 fi
 rm -rf "$game/patched" "$game/patches.txt"
 if [ ${#pnach[@]} -gt 0 ]; then
@@ -103,16 +115,34 @@ if grep -qE 'SNR2|xff2' "$elf"; then
   modules=(--modules "$game/modules")
 fi
 overlays=()
-if windows=$(python3 -I "$here/windows.py" list "$elf") && [ -n "$windows" ]; then
+# games/<name>/windows.txt lists code areas a loader fills past the executable
+extra_windows=()
+[ -f "$game/windows.txt" ] && extra_windows=(--extra "$game/windows.txt")
+if windows=$(python3 -I "$here/windows.py" list "$elf" "${extra_windows[@]}") && [ -n "$windows" ]; then
   mkdir -p "$game/overlays"
   overlays=(--overlays "$game/overlays")
   echo "code windows the game rewrites: $(echo "$windows" | tr '\n' ' ')"
+  python3 -I "$here/windows.py" disc "$elf" "$iso" "$game/overlays"
 fi
 
 # games/<name>/probes.txt: guest addresses that get a probe() call (host hooks, set_probe_hook).
 probes=()
 [ -f "$game/probes.txt" ] && probes=(--probes "$game/probes.txt")
-translate() { "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${probes[@]}" --out "$generated" | tail -1; }
+# games/<name>/templates: code the game links to another address in each image
+# of an area (MGS3's stages), built from those images by the template builder
+templates=()
+[ -d "$game/templates" ] && templates=(--templates "$game/templates")
+
+executables=()
+for other in $(python3 -I "$here/disc.py" list "$iso" | awk '{print $NF}' | grep -iE '\.ELF$' || true); do
+  [ "$other" = "$program" ] && continue
+  grep -qiaF "${other##*/}" "$elf" || continue
+  python3 -I "$here/disc.py" extract "$iso" "$game/disc" "$other" > /dev/null
+  executables+=(--program "$game/disc/$other")
+  echo "another executable it can start: $other"
+done
+
+translate() { "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${probes[@]}" "${templates[@]}" "${executables[@]}" --out "$generated" | tail -1; }
 
 echo "== [3/6] machine code to C++"
 touch "$game/entries.txt"
@@ -121,20 +151,37 @@ translate
 build_native() {
   # Configure every round: the set of generated units changes as entries are added.
   . "$here/cxx.sh"
-  cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cxx_flags[@]}" -DPS2_GENERATED="$generated" > /dev/null
+  cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_GAME_FLAGS="$game_flags" > /dev/null
   ninja -C "$native" ${JOBS:+-j$JOBS} ps2run > "$native/ninja.log" 2>&1 || { tail -30 "$native/ninja.log"; exit 1; }
 }
 
 echo "== [4/6] exploring"
 if [ "$explore" = 1 ]; then
+  start=()
+  if [ -n "$state" ]; then
+    # a snapshot holds no memory card, the page uploads the card beside it as <name>.ps2
+    case "$state" in
+      *.gz) gzip -dc "$state" > "$game/explore-start.state" ;;
+      *) cp "$state" "$game/explore-start.state" ;;
+    esac
+    start=(--load-state "$game/explore-start.state")
+  fi
+  card="${state%.gz}"; card="${card%.state}.ps2"
   for ((round = 1; round <= rounds; round++)); do
     build_native
     rm -f "$game/misses.txt" "$game/explore.ps2" "$game/explore_ram.bin"
+    if [ -n "$state" ] && [ -f "$card" ]; then cp "$card" "$game/explore.ps2"; fi
     PS2_DUMP="$game/explore_ram.bin" PS2_GPU_LOW_POWER=1 PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --misses "$game/misses.txt" --memcard "$game/explore.ps2" \
-      --frames "$frames" "${presses[@]}" --frames-dir "$game/shots" --frame-every 300 > "$game/explore.log" 2>&1 || true
+      "${start[@]}" --frames "$frames" "${presses[@]}" --frames-dir "$game/shots" --frame-every 300 > "$game/explore.log" 2>&1 || true
     captured=0
     if [ ${#overlays[@]} -gt 0 ] && [ -f "$game/explore_ram.bin" ]; then
-      captured=$(python3 -I "$here/windows.py" capture "$elf" "$game/explore_ram.bin" "$game/overlays" "$game/misses.txt" | grep -c '^captured' || true)
+      # games/<name>/seed_pointers: handlers called mid-function through pointers (MGS3) cost a run each
+      if [ -f "$game/seed_pointers" ] && [ -f "$game/windows.txt" ] && grep -q 'missing code' "$game/explore.log"; then
+        python3 -I "$here/seed_pointers.py" "$game/explore_ram.bin" "$game/windows.txt" "$game/misses.txt" --extra "$game/seed_pointers" > /dev/null
+      fi
+      captured=$(python3 -I "$here/windows.py" capture "$elf" "$game/explore_ram.bin" "${extra_windows[@]}" "$game/overlays" "$game/misses.txt" | grep -c '^captured' || true)
+      # functions of a new image reached only through pointers would cost a run each
+      [ "$captured" -gt 0 ] && python3 -I "$here/seed_windows.py" "$game/overlays" "$game/entries.txt" > /dev/null
     fi
     reason=$(sed -n 's/^\[ee\] halted: //p' "$game/explore.log" | head -1)
     added=$(python3 -I - "$game/entries.txt" "$game/misses.txt" <<'EOF'
@@ -175,8 +222,9 @@ if [ "$web" = 1 ]; then
 fi
 echo
 if [ "$web" = 1 ]; then
-  printf 'Done. Serve it with:  python3 scripts/serve.py %q %q\n' "build/web-$name" "games/$name/disc.iso"
+  printf 'Done. Serve it with:  python3 scripts/serve.py %q %q --game %q\n' "build/web-$name" "games/$name/disc.iso" "games/$name"
   echo "and open http://localhost:8620/"
+  echo "--game keeps the code and VU1 programs the page meets untranslated; run port.sh again to translate them"
 fi
 play=$(printf '%q %q --disc %q --window' "build/native-$name/ps2run" "${elf#$ROOT/}" "games/$name/disc.iso")
 [ -f "$game/patches.txt" ] && play="$play --patches $(printf '%q' "games/$name/patches.txt")"

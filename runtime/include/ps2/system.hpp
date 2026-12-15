@@ -55,6 +55,9 @@ struct Options {
     std::vector<Patch> patches;
     std::function<void()> on_vblank;
     std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
+    std::string vu_record_dir;
+    std::function<void(const std::string &token)> on_miss;
+    bool interpret = false;
     std::string memcard_path;
     // Optional card in slot 2 (e.g. for the network configuration when slot 1 is full).
     std::string memcard2_path;
@@ -119,6 +122,10 @@ void init_graphics();
 void start_render_thread();
 void start_vu_thread();
 void run_vu_thread();
+void flush_vu_thread();
+bool select_program(const std::string &name);
+bool load_exec(Cpu &c, const std::string &path, const std::vector<std::string> &args);
+const std::string &active_program();
 double vu_thread_idle_ms();
 double thread_waited_ms(int role);
 std::uint64_t vu1_interpreted_calls();

@@ -264,6 +264,12 @@ Environment variables and config.txt options:
 
 <a id="license"></a>
 
+## Experimental GT3 bring-up
+
+See [the GT3 bring-up notes](docs/gt3.md) for the focused runtime/tooling changes,
+synthetic and game-backed checks, snapshot compatibility and current validation limits.
+This is not a claim of complete GT3 compatibility.
+
 ## License
 
 The code is MIT licensed (see [LICENSE](LICENSE)). The bridge/ directory is GPL-3.0. No game data is

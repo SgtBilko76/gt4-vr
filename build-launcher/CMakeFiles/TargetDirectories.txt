@@ -1,0 +1,5 @@
+/mnt/Workspace/GT4-VR/build-launcher/CMakeFiles/GT4Launcher.dir
+/mnt/Workspace/GT4-VR/build-launcher/CMakeFiles/update_test.dir
+/mnt/Workspace/GT4-VR/build-launcher/CMakeFiles/setup_test.dir
+/mnt/Workspace/GT4-VR/build-launcher/CMakeFiles/edit_cache.dir
+/mnt/Workspace/GT4-VR/build-launcher/CMakeFiles/rebuild_cache.dir

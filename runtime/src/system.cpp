@@ -336,7 +336,9 @@ std::uint32_t video_options() { return g_video_options.load(std::memory_order_re
 namespace {
 
 constexpr char kStateMagic[8] = {'P', 'S', '2', 'S', 'T', 'A', 'T', 'E'};
-constexpr std::uint32_t kStateVersion = 7;  // 7: IOP driver devices (ioman AddDrv), DEV9 network adapter
+// 7: IOP driver devices (ioman AddDrv), DEV9 network adapter; 8: INTC latch + i.Link PHY;
+// 9: merge of both (our DEV9/USB + upstream i.Link), program selection at >= 8.
+constexpr std::uint32_t kStateVersion = 9;
 
 std::function<void()> event_action(int id, std::uint64_t at) {
     if (id == hw::kEventVblank) return vblank;
@@ -388,6 +390,13 @@ void machine_state(state::Stream &s) {
     gif::state(s);
     iop::state(s);
     sif::state(s);
+    if (s.version() >= 8) {
+        std::string program = active_program();
+        s.str(program);
+        if (s.loading() && !select_program(program)) throw std::runtime_error("state saved in " + program + ", which this build did not translate");
+    } else if (s.loading()) {
+        select_program("");
+    }
     s.tag("end");
 }
 
@@ -433,10 +442,7 @@ bool load_state(const std::string &path) {
 
 std::uint64_t frame_count() { return g_frames; }
 
-bool load_elf(const std::string &path, std::uint32_t &entry) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return false;
-    const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(file), {}};
+bool load_elf_data(const std::vector<std::uint8_t> &data, std::uint32_t &entry) {
     if (data.size() < 52 || std::memcmp(data.data(), "\x7f" "ELF", 4) != 0) return false;
     const auto u32 = [&](std::size_t o) { std::uint32_t v; std::memcpy(&v, data.data() + o, 4); return v; };
     const auto u16 = [&](std::size_t o) { std::uint16_t v; std::memcpy(&v, data.data() + o, 2); return v; };
@@ -455,11 +461,71 @@ bool load_elf(const std::string &path, std::uint32_t &entry) {
             continue;
         }
         const std::uint32_t vaddr = physical(u32(ph + 8));
-        if (vaddr + memsz > kRamSize) return false;
+        if (vaddr + memsz > kRamSize) {
+            if (!filesz) continue;
+            return false;
+        }
         std::memcpy(g_ram + vaddr, data.data() + offset, filesz);
         watch_span(vaddr, filesz, "boot:load_exec");
         std::memset(g_ram + vaddr + filesz, 0, memsz - filesz);
     }
+    return true;
+}
+
+bool load_elf(const std::string &path, std::uint32_t &entry) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return false;
+    return load_elf_data(std::vector<std::uint8_t>{std::istreambuf_iterator<char>(file), {}}, entry);
+}
+
+std::uint32_t write_args(const std::vector<std::string> &args) {
+    std::uint32_t argv = 0x00000800u, payload = argv + 4u * static_cast<std::uint32_t>(args.size() + 1);
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        store<std::uint32_t>(g_ram + argv + 4 * i, payload);
+        std::memcpy(g_ram + payload, args[i].c_str(), args[i].size() + 1);
+        payload += static_cast<std::uint32_t>(args[i].size() + 1);
+    }
+    store<std::uint32_t>(g_ram + argv + 4 * args.size(), 0);
+    return argv;
+}
+
+bool load_exec(Cpu &c, const std::string &path, const std::vector<std::string> &args) {
+    if (kernel::in_handler()) {
+        std::fprintf(stderr, "[ee] LoadExecPS2 from an interrupt handler is not supported\n");
+        return false;
+    }
+    std::string name = path.substr(path.find_last_of(":\\/") == std::string::npos ? 0 : path.find_last_of(":\\/") + 1);
+    name = name.substr(0, name.find(';'));
+    for (char &ch : name) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const auto file = disc::find(path);
+    if (!file || file->directory) {
+        std::fprintf(stderr, "[ee] LoadExecPS2: %s is not on the disc\n", path.c_str());
+        return false;
+    }
+    if (!select_program(name)) {
+        std::fprintf(stderr, "[ee] LoadExecPS2: this build has no translation of %s; port.sh translates every executable on the disc\n", name.c_str());
+        return false;
+    }
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(file->size + disc::kSector - 1) / disc::kSector * disc::kSector);
+    if (!disc::read(file->sector, static_cast<std::uint32_t>(data.size() / disc::kSector), data.data())) {
+        std::fprintf(stderr, "[ee] LoadExecPS2: cannot read %s\n", path.c_str());
+        return false;
+    }
+    data.resize(file->size);
+    kernel::reset();
+    std::uint32_t entry = 0;
+    if (!load_elf_data(data, entry)) {
+        std::fprintf(stderr, "[ee] LoadExecPS2: %s is not an executable\n", path.c_str());
+        return false;
+    }
+    std::vector<std::string> guest_args{path};
+    guest_args.insert(guest_args.end(), args.begin(), args.end());
+    const std::int64_t budget = c.budget;
+    kernel::start_main_thread(entry, 0, static_cast<std::uint32_t>(guest_args.size()), write_args(guest_args));
+    c.budget = budget;
+    if (active_program().empty()) apply_patches(true);
+    std::fprintf(stderr, "[ee] LoadExecPS2: running %s from 0x%08X\n", name.c_str(), entry);
+    c.pc |= kUnwind;
     return true;
 }
 
@@ -490,14 +556,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
         for (char &ch : name) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         guest_args[0] = "cdrom0:\\" + name + ";1";
     }
-    std::uint32_t argv = 0x00000800u, payload = argv + 4u * static_cast<std::uint32_t>(guest_args.size() + 1);
-    for (std::size_t i = 0; i < guest_args.size(); ++i) {
-        store<std::uint32_t>(g_ram + argv + 4 * i, payload);
-        std::memcpy(g_ram + payload, guest_args[i].c_str(), guest_args[i].size() + 1);
-        payload += static_cast<std::uint32_t>(guest_args[i].size() + 1);
-    }
-    store<std::uint32_t>(g_ram + argv + 4 * guest_args.size(), 0);
-    kernel::start_main_thread(entry, 0, static_cast<std::uint32_t>(guest_args.size()), argv);
+    kernel::start_main_thread(entry, 0, static_cast<std::uint32_t>(guest_args.size()), write_args(guest_args));
     apply_patches(true);
     schedule(hw::kEventVblank, frame_cycles(), vblank);
 }
@@ -575,6 +634,7 @@ void start_vu_thread() { gs::queue::vu().start(32u << 20); }
 
 std::atomic<double> g_vu_idle_ms{0.0};
 
+void flush_vu_thread() { sync_vu_thread(); }
 double vu_thread_idle_ms() { return g_vu_idle_ms.load(); }
 double thread_waited_ms(int role) { return gs::queue::waited_ms(static_cast<gs::queue::Role>(role)); }
 std::uint64_t vu1_interpreted_calls() { return vu::interpreted_calls(); }

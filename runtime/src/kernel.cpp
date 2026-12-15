@@ -140,7 +140,9 @@ Thread *best_ready() {
 
 void switch_to(Cpu &c, Thread *next) {
     Thread *cur = current();
-    if (cur == next) return;
+    // After ExitDeleteThread, both pointers can be null. Still enter idle
+    // and unwind instead of continuing the deleted thread's guest code.
+    if (cur && cur == next) return;
     if (cur && (cur->status == kRun || cur->status == kReady || cur->status == kWait || cur->status == kSuspend || cur->status == kWaitSuspend)) {
         save_context(c, cur->context);
         if (cur->status == kRun) cur->status = kReady;
@@ -256,7 +258,7 @@ void add_handler(Cpu &c, std::vector<Handler> &list) {
 void remove_handler(Cpu &c, std::vector<Handler> &list) {
     const int id = static_cast<int>(arg(c, 1));
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Handler &h) { return h.id == id; }), list.end());
-    ret(c, 0);
+    ret(c, std::count_if(list.begin(), list.end(), [&](const Handler &h) { return h.cause == arg(c, 0); }));
 }
 
 void fire_alarm(int id);
@@ -505,7 +507,28 @@ void handle_syscall(Cpu &c, std::uint32_t pc) {
     switch (n) {
     case 0x02: hw::gs_set_crt(arg(c, 0), arg(c, 1), arg(c, 2)); ret(c, 0); break;
     case 0x04: halt("Exit"); break;
-    case 0x06: case 0x07: halt("program asked to run another executable"); break;
+    case 0x06: {
+        const auto text = [](std::uint32_t at) {
+            std::string out;
+            for (std::uint32_t i = 0; at && i < 256; ++i) {
+                const char ch = static_cast<char>(ld8(at + i));
+                if (!ch) break;
+                out += ch;
+            }
+            return out;
+        };
+        std::vector<std::string> args;
+        for (std::uint32_t i = 0; arg(c, 2) && i < arg(c, 1) && i < 16; ++i) args.push_back(text(ld32(arg(c, 2) + i * 4)));
+        const std::string path = text(arg(c, 0));
+        if (!load_exec(c, path, args)) halt("program asked to run " + path + ", which could not be started");
+        break;
+    }
+    case 0x07: {
+        char reason[96];
+        std::snprintf(reason, sizeof reason, "ExecPS2 of a program the game loaded itself (entry 0x%08X) is not supported", arg(c, 0));
+        halt(reason);
+        break;
+    }
     case 0x10: add_handler(c, g_intc_handlers); break;
     case 0x11: remove_handler(c, g_intc_handlers); break;
     case 0x12:

@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/setup_test.dir/link.d CMakeFiles/setup_test.dir/tests/setup_test.cpp.o CMakeFiles/setup_test.dir/game_setup.cpp.o CMakeFiles/setup_test.dir/platform.cpp.o -o setup_test

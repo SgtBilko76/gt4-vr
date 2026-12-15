@@ -1,0 +1,2 @@
+# Hashes of file build rules.
+3bd0241506cfa75db684901172e6d788 fonts.cpp

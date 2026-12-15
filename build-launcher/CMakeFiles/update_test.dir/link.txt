@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/update_test.dir/link.d CMakeFiles/update_test.dir/tests/update_test.cpp.o CMakeFiles/update_test.dir/updater.cpp.o CMakeFiles/update_test.dir/platform.cpp.o -o update_test

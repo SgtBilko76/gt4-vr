@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/mnt/Workspace/GT4-VR/build-launcher/cmake_install.cmake"
+	],
+	"Parallel" : false
+}
