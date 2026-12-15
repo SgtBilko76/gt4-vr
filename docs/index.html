@@ -176,23 +176,11 @@
   </div>
 </section>
 
-<section id="ranking">
-  <h2>🏆 Ranking</h2>
-  <p style="color:var(--muted);margin-bottom:12px">Times from the online races. Submit yours via the <a href="https://github.com/SgtBilko76/gt4-vr/issues/new">forum</a> or Discord.</p>
-  <table id="ranking-table">
-    <thead><tr><th>#</th><th>Driver</th><th>Track</th><th>Car</th><th>Time</th><th>Platform</th></tr></thead>
-    <tbody>
-      <tr><td colspan="6" style="text-align:center;color:var(--muted)">No times submitted yet — be the first!</td></tr>
-    </tbody>
-  </table>
-</section>
-
 <section id="server">
-  <h2>🌐 Server Status</h2>
+  <h2>🌐 Online</h2>
   <div class="card">
-    <p><span class="status-dot unknown" id="server-dot"></span><span id="server-status">Checking relay server…</span></p>
-    <p style="margin-top:8px">Multi-LAN relay: <code>217.154.211.69</code> · Product: <code>SPEC2V110</code></p>
-    <p style="margin-top:8px;color:var(--muted);font-size:0.9rem">Set the server and your group in the launcher's Online page. Players in the same group race together.</p>
+    <p>Multi-LAN relay: <code>217.154.211.69</code> · Product: <code>SPEC2V110</code></p>
+    <p style="margin-top:8px;color:var(--muted);font-size:0.9rem">Set the server and your group in the launcher's Online page. Players in the same group race together; the ranking is shown in the game's online menu.</p>
   </div>
 </section>
 
@@ -223,15 +211,7 @@
 </footer>
 
 <script>
-// Live server status check (tries to reach the relay; browsers can't do raw TCP,
-// so we show a best-effort indicator based on a fetch probe endpoint if available)
-(function () {
-  const dot = document.getElementById('server-dot');
-  const txt = document.getElementById('server-status');
-  // Static fallback: the relay is listed in the launcher; real-time status would need a probe endpoint.
-  dot.className = 'status-dot unknown';
-  txt.textContent = 'Relay server configured in the launcher (Online page). Live status probe coming with the relay build.';
-})();
+// The ranking stays in the game's online menu (gt4-results server), not on this page.
 </script>
 
 </body>
