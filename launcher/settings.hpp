@@ -32,6 +32,9 @@ struct Settings {
     std::string fg_mult = "";      // frame generation multiplier: "", "2", "3", "4"
     std::string fill = "";         // fill rate: "", "off", "on"
 
+    // Textures: 0 = the game's own (standard), 1 = HD texture pack (when installed)
+    int textures = 0;
+
     // VR
     bool vr = false;
     int vr_view = 0;              // 0 curved 3D screen, 1 flat screen
