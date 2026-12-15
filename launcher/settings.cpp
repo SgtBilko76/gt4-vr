@@ -105,6 +105,7 @@ bool Settings::load(const std::string &path) {
     r.get("display.fg_on", fg_on);
     r.get("display.fg_mult", fg_mult);
     r.get("display.fill", fill);
+    r.get("textures.mode", textures, 0, 1);
     r.get("vr.enabled", vr);
     r.get("vr.view", vr_view, 0, 1);
     r.get("vr.distance", vr_distance, 1.0f, 8.0f);
@@ -159,6 +160,7 @@ bool Settings::save(const std::string &path) const {
       << "\nsmooth = " << b(smooth) << "\naa = " << aa << "\nres_target = " << res_target
       << "\nfg_method = " << fg_method << "\nfg_on = " << fg_on << "\nfg_mult = " << fg_mult
       << "\nfill = " << fill << "\n\n";
+    o << "[textures]\nmode = " << textures << "\n\n";
     o << "[vr]\nenabled = " << b(vr) << "\nview = " << vr_view << "\ndistance = " << vr_distance << "\nsize = " << vr_size
       << "\ndepth = " << vr_depth << "\nseated = " << b(vr_seated) << "\n\n";
     o << "[wheel]\ndevice = " << wheel << "\nname = " << wheel_name << "\nrange = " << wheel_range << "\nffb = " << wheel_ffb
@@ -237,6 +239,7 @@ Launch build_launch(const Settings &s, const std::string &base_dir) {
     e["LD_FRAMEGEN"] = s.fg_on;
     e["LD_FRAMEGEN_MULT"] = s.fg_mult;
     e["LD_FILL"] = s.fill;
+    e["GT4PC_TEXTURES"] = std::to_string(s.textures);
 
     std::string effects, zones;
     const auto add = [](std::string &list, bool on, const char *name) {

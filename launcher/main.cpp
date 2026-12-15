@@ -708,6 +708,15 @@ struct App {
         bool fill_on = !s.fill.empty();
         if (toggle("##fill", fill_on)) s.fill = fill_on ? "on" : "";
         help("On reduces the fill rate for more performance. Off shows the picture exactly as the game sends it.");
+
+        // Textures
+        ImGui::Separator();
+        heading("Textures");
+        label("Texture source");
+        bool hd = s.textures != 0;
+        if (toggle("##textures", hd, "Standard (from the disc image)", "HD texture pack (if installed)"))
+            s.textures = hd ? 1 : 0;
+        help("Standard uses the game's own textures. Switch back to Standard any time; an HD texture pack must be installed separately.");
     }
 
     void page_vr() {
