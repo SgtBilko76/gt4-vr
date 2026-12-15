@@ -24,6 +24,14 @@ struct Settings {
     bool hide_flares = true;
     bool smooth = true;    // linear scaling of the picture
 
+    // Upscaling (like GT5 recomp launcher: LD_AA, LD_RES_TARGET, etc.)
+    std::string aa = "";           // anti-aliasing: "", "smaa", "dlss_q", "dlss_b", "dlss_p", "dlss_u", "dlaa", "fsr_aa", "fsr_q", "fsr_b", "fsr_p"
+    std::string res_target = "";   // resolution target: "", "240", "360", "480", "540", "720", "1080", "1440", "2160"
+    std::string fg_method = "";    // frame generation: "", "dlss", "fsr", "lsss"
+    std::string fg_on = "";        // frame generation on/off: "", "0", "1", "2", "fsr", "dlss"
+    std::string fg_mult = "";      // frame generation multiplier: "", "2", "3", "4"
+    std::string fill = "";         // fill rate: "", "off", "on"
+
     // VR
     bool vr = false;
     int vr_view = 0;              // 0 curved 3D screen, 1 flat screen

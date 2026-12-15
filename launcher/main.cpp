@@ -660,6 +660,38 @@ struct App {
         label("Sun glare");
         toggle("##flares", s.hide_flares, "Hidden", "Shown (as on the PS2)");
         help("The lens flares of the sun. Hiding them also makes races a little faster.");
+
+        // Upscaling (like GT5 recomp launcher: DLSS, FSR, XeSS)
+        ImGui::Separator();
+        heading("Upscaling");
+        const char *aa_options[] = {"Off", "SMAA", "DLSS: Quality", "DLSS: Balanced", "DLSS: Performance", "DLSS: Ultra Performance", "DLAA", "FSR: Native AA", "FSR: Quality", "FSR: Balanced", "FSR: Performance"};
+        const char *aa_values[] = {"", "smaa", "dlss_q", "dlss_b", "dlss_p", "dlss_u", "dlaa", "fsr_aa", "fsr_q", "fsr_b", "fsr_p"};
+        label("Anti-aliasing");
+        int aa_idx = 0;
+        for (int i = 0; i < 11; ++i) if (s.aa == aa_values[i]) { aa_idx = i; break; }
+        if (combo("##aa", aa_idx, aa_options, 11)) s.aa = aa_values[aa_idx];
+        help("DLSS needs an NVIDIA RTX card. FSR works on any GPU. SMAA is a simple post-process AA.");
+
+        const char *res_options[] = {"Auto", "240p", "360p", "480p", "540p", "720p", "1080p", "1440p", "2160p (4K)"};
+        const char *res_values[] = {"", "240", "360", "480", "540", "720", "1080", "1440", "2160"};
+        label("Resolution target");
+        int res_idx = 0;
+        for (int i = 0; i < 9; ++i) if (s.res_target == res_values[i]) { res_idx = i; break; }
+        if (combo("##restgt", res_idx, res_options, 9)) s.res_target = res_values[res_idx];
+        help("The resolution the game is drawn at before upscaling. Lower is faster.");
+
+        const char *fg_options[] = {"Off", "DLSS Frame Gen", "FSR Frame Gen", "LSSS"};
+        const char *fg_values[] = {"", "dlss", "fsr", "lsss"};
+        label("Frame generation");
+        int fg_idx = 0;
+        for (int i = 0; i < 4; ++i) if (s.fg_method == fg_values[i]) { fg_idx = i; break; }
+        if (combo("##fg", fg_idx, fg_options, 4)) s.fg_method = fg_values[fg_idx];
+        help("Frame generation needs DLSS 3 (RTX 40 series) or FSR 3. LSSS is experimental.");
+
+        label("Fill rate");
+        bool fill_on = !s.fill.empty();
+        if (toggle("##fill", fill_on)) s.fill = fill_on ? "on" : "";
+        help("On reduces the fill rate for more performance. Off shows the picture exactly as the game sends it.");
     }
 
     void page_vr() {

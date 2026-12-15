@@ -99,6 +99,12 @@ bool Settings::load(const std::string &path) {
     r.get("display.deinterlace", deinterlace);
     r.get("display.hide_flares", hide_flares);
     r.get("display.smooth", smooth);
+    r.get("display.aa", aa);
+    r.get("display.res_target", res_target);
+    r.get("display.fg_method", fg_method);
+    r.get("display.fg_on", fg_on);
+    r.get("display.fg_mult", fg_mult);
+    r.get("display.fill", fill);
     r.get("vr.enabled", vr);
     r.get("vr.view", vr_view, 0, 1);
     r.get("vr.distance", vr_distance, 1.0f, 8.0f);
@@ -150,7 +156,9 @@ bool Settings::save(const std::string &path) const {
     o << "[game]\niso = " << iso << "\nelf = " << elf << "\nmemcard1 = " << memcard1 << "\nmemcard2 = " << memcard2 << "\n\n";
     o << "[display]\nwindow_mode = " << window_mode << "\nwindow_size = " << window_size << "\nwidescreen = " << b(widescreen)
       << "\nscale = " << scale << "\ndeinterlace = " << b(deinterlace) << "\nhide_flares = " << b(hide_flares)
-      << "\nsmooth = " << b(smooth) << "\n\n";
+      << "\nsmooth = " << b(smooth) << "\naa = " << aa << "\nres_target = " << res_target
+      << "\nfg_method = " << fg_method << "\nfg_on = " << fg_on << "\nfg_mult = " << fg_mult
+      << "\nfill = " << fill << "\n\n";
     o << "[vr]\nenabled = " << b(vr) << "\nview = " << vr_view << "\ndistance = " << vr_distance << "\nsize = " << vr_size
       << "\ndepth = " << vr_depth << "\nseated = " << b(vr_seated) << "\n\n";
     o << "[wheel]\ndevice = " << wheel << "\nname = " << wheel_name << "\nrange = " << wheel_range << "\nffb = " << wheel_ffb
@@ -221,6 +229,14 @@ Launch build_launch(const Settings &s, const std::string &base_dir) {
     e["GT4PC_WHEEL_SPRING"] = std::to_string(s.wheel_spring);
     e["GT4PC_WHEEL_TRACE"] = s.wheel_trace ? "1" : "";
     e["GT4PC_PAD_RUMBLE"] = std::to_string(s.pad_rumble);
+
+    // Upscaling (like GT5 recomp launcher: LD_AA, LD_RES_TARGET, etc.)
+    e["LD_AA"] = s.aa;
+    e["LD_RES_TARGET"] = s.res_target;
+    e["LD_FG_METHOD"] = s.fg_method;
+    e["LD_FRAMEGEN"] = s.fg_on;
+    e["LD_FRAMEGEN_MULT"] = s.fg_mult;
+    e["LD_FILL"] = s.fill;
 
     std::string effects, zones;
     const auto add = [](std::string &list, bool on, const char *name) {
