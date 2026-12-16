@@ -1,0 +1,44 @@
+name: Sync ranking from relay server
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # every 10 minutes
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gt4-vr
+
+      - name: Fetch leaderboard from relay server
+        run: |
+          mkdir -p docs/data
+          curl -sS --max-time 30 -H 'Cache-Control: no-cache' \
+            'http://217.154.211.69:27314/api/leaderboard' -o /tmp/leaderboard.json
+          # Validate it is JSON, then wrap with a fetch timestamp
+          python3 - <<'EOF'
+          import json, datetime
+          with open('/tmp/leaderboard.json') as f:
+              data = json.load(f)
+          data['fetched_at'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+          with open('docs/data/ranking.json', 'w') as f:
+              json.dump(data, f, separators=(',', ':'))
+          EOF
+
+      - name: Commit and push if changed
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/data/ranking.json
+          if git diff --cached --quiet; then
+            echo 'No change.'
+          else
+            git commit -m 'data: ranking sync'
+            git push
+          fi

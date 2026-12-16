@@ -87,9 +87,16 @@
   .btn.secondary:hover { border-color: var(--red); }
   table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; }
   th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); }
-  th { background: var(--panel2); color: var(--gold); font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; }
+  th { background: var(--panel2); color: var(--gold); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 1px; }
   td { color: var(--muted); }
   td.pos { color: var(--text); font-weight: 700; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.time { font-family: ui-monospace, Consolas, monospace; font-weight: 700; color: var(--text); }
+  td.r1 { color: var(--gold); font-weight: 800; }
+  td.r2 { color: #c5ccd6; font-weight: 800; }
+  td.r3 { color: #d08a4e; font-weight: 800; }
+  .muted-cell { text-align: center; color: var(--muted); padding: 24px; }
+  .tblwrap { overflow-x: auto; }
   .status-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
   .status-dot.online { background: #43a047; box-shadow: 0 0 8px #43a047; }
   .status-dot.offline { background: #e53935; }
@@ -176,11 +183,30 @@
   </div>
 </section>
 
+<section id="ranking">
+  <h2>🏆 Ranking</h2>
+  <p style="color:var(--muted);margin-bottom:12px">Live from the GT4 Online relay server (217.154.211.69). <span id="ranking-fresh"></span></p>
+  <h3 style="color:var(--gold);margin:14px 0 8px">Drivers</h3>
+  <div class="tblwrap">
+    <table id="ranking-players">
+      <thead><tr><th>#</th><th>Driver</th><th>Track records</th><th>Car records</th><th>Laps</th></tr></thead>
+      <tbody><tr><td colspan="5" class="muted-cell">Loading…</td></tr></tbody>
+    </table>
+  </div>
+  <h3 style="color:var(--gold);margin:18px 0 8px">Track records</h3>
+  <div class="tblwrap">
+    <table id="ranking-tracks">
+      <thead><tr><th>Track</th><th>Driver</th><th>Car</th><th>Time</th><th>Mode</th><th>Date</th></tr></thead>
+      <tbody><tr><td colspan="6" class="muted-cell">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
 <section id="server">
   <h2>🌐 Online</h2>
   <div class="card">
     <p>Multi-LAN relay: <code>217.154.211.69</code> · Product: <code>SPEC2V110</code></p>
-    <p style="margin-top:8px;color:var(--muted);font-size:0.9rem">Set the server and your group in the launcher's Online page. Players in the same group race together; the ranking is shown in the game's online menu.</p>
+    <p style="margin-top:8px;color:var(--muted);font-size:0.9rem">Set the server and your group in the launcher's Online page. Players in the same group race together; the ranking above updates automatically.</p>
   </div>
 </section>
 
@@ -211,7 +237,42 @@
 </footer>
 
 <script>
-// The ranking stays in the game's online menu (gt4-results server), not on this page.
+// The ranking is synced from the relay server by .github/workflows/ranking-sync.yml
+// (the browser cannot fetch http:// from an https:// page - mixed content is blocked).
+(function () {
+  function fmt(ms) {
+    if (typeof ms !== 'number') return '-';
+    var m = Math.floor(ms / 60000), s = Math.floor((ms % 60000) / 1000), t = ms % 1000;
+    return m + ':' + (s < 10 ? '0' : '') + s + '.' + (t < 100 ? (t < 10 ? '00' : '0') : '') + t;
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function row(cls, cells) { return '<tr>' + cells.map(function (c) { return '<td class="' + (c[1] || '') + '">' + c[0] + '</td>'; }).join('') + '</tr>'; }
+  function fail(msg) {
+    document.querySelectorAll('#ranking-players tbody, #ranking-tracks tbody').forEach(function (tb) {
+      tb.innerHTML = '<tr><td colspan="6" class="muted-cell">' + msg + '</td></tr>';
+    });
+  }
+  fetch('data/ranking.json', { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }).then(function (d) {
+    var players = d.players || [], tracks = d.tracks || [];
+    var pb = document.querySelector('#ranking-players tbody');
+    pb.innerHTML = players.length ? players.map(function (p) {
+      var cls = p.rank <= 3 ? ' class="r' + p.rank + '"' : '';
+      return row('', [[esc(p.rank), 'num' + (p.rank <= 3 ? ' r' + p.rank : '')], [esc(p.player)], [esc(p.track_records), 'num'], [esc(p.car_records), 'num'], [esc(p.laps), 'num']]);
+    }).join('') : '<tr><td colspan="5" class="muted-cell">No times yet — be the first!</td></tr>';
+    var tb = document.querySelector('#ranking-tracks tbody');
+    tb.innerHTML = tracks.length ? tracks.map(function (t) {
+      var top = (t.top && t.top[0]) || {};
+      return row('', [[esc(t.track)], [esc(top.player)], [esc(top.car)], [esc(fmt(top.time_ms)), 'time'], [esc(top.mode)], [esc((top.date || '').slice(0, 10))]]);
+    }).join('') : '<tr><td colspan="6" class="muted-cell">No track records yet.</td></tr>';
+    var fresh = document.getElementById('ranking-fresh');
+    if (fresh && d.fetched_at) fresh.textContent = 'Updated: ' + d.fetched_at.replace('T', ' ').replace('Z', ' UTC');
+  }).catch(function (e) {
+    fail('Ranking not available (' + esc(e.message) + ').');
+  });
+})();
 </script>
 
 </body>
